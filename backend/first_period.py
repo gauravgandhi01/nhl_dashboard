@@ -6,6 +6,7 @@ import time
 from collections import defaultdict
 from datetime import date as Date, timedelta
 
+from .first_period_model import advanced_inputs, metrics, replay
 from .first_period_stats import (VERSION, team_games, extract_goalies, windows, summarize, WINDOWS,
                                  goalie_ranks, blank_goalie_ranks)
 from .service import today_et, game_info, display_name, latest_sources
@@ -160,6 +161,7 @@ class FirstPeriod:
         for abbrev, roster in zip(abbreviations, rosters):
             roster_map[abbrev] = [{'id': r['id'], 'name': f"{display_name(r.get('firstName'))} {display_name(r.get('lastName'))}"}
                                   for r in (roster.data or {}).get('goalies', [])]
+        model, predictions = replay(games, saved, advanced_inputs(self.p.store, season))
         comparisons = []
         for raw in raw_games:
             game = game_info(raw, starters.data)
@@ -177,8 +179,10 @@ class FirstPeriod:
                                'selected_goalie': selected, 'goalie_basis': 'Reported starter' if starter_id else 'Roster leader' if selected else 'Unavailable'}
             pair = {game['away']['id'], game['home']['id']}
             h2h = [g for g in games if {g['away']['id'], g['home']['id']} == pair]
-            comparisons.append({'game': game, **sides, 'h2h': {'recent': h2h[:5],
-                                'summary': summarize([{'gf': g['away']['gf'], 'ga': g['home']['gf']} for g in h2h])}})
+            comparison = {'game': game, **sides, 'h2h': {'recent': h2h[:5],
+                          'summary': summarize([{'gf': g['away']['gf'], 'ga': g['home']['gf']} for g in h2h])}}
+            comparison['projection'] = model.project(comparison)
+            comparisons.append(comparison)
         ranked = sorted(teams.values(), key=lambda t: (-(team_windows[t['id']]['season']['hits'] or 0), t['abbrev']))
         rankings = [{**t, 'rank': 1 + sum((team_windows[o['id']]['season']['hits'] or 0) > (team_windows[t['id']]['season']['hits'] or 0) for o in ranked),
                      'windows': team_windows[t['id']], 'playing': t['abbrev'] in abbreviations} for t in ranked]
@@ -195,6 +199,7 @@ class FirstPeriod:
         goalie_rankings.sort(key=lambda goalie: (goalie['windows']['season']['ga_pg'], goalie['name'], goalie['id']))
         progress = self.progress.get(stats_season, {'status': 'ready', 'done': 0, 'total': 0, 'error': None})
         return {'date': date, 'window': window, 'season': stats_season, 'season_label': season_label(stats_season),
+                'model': {**model.coverage(), 'backtest': metrics(predictions)},
                 'previous_season': False, 'as_of': cutoff, 'matchups': comparisons,
                 'rankings': rankings, 'goalie_rankings': goalie_rankings, 'league_goalies': league_goalies, 'build': dict(progress),
                 'coverage': {'games': len(games), 'goalie_games': covered, 'incomplete_games': incomplete,

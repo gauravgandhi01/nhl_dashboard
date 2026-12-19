@@ -1,3 +1,4 @@
+import { ModelEvidence, ProjectionDetail, ProjectionStrip, type Model, type Projection } from "./FirstPeriodProjection";
 import { RefreshButton } from "./RefreshButton";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -36,12 +37,14 @@ type Meeting = {
   home: { abbrev: string; gf: number };
 };
 type Matchup = {
+  projection?: Projection | null;
   game: Game;
   away: Side;
   home: Side;
   h2h: { recent: Meeting[]; summary: Stats };
 };
 type Data = {
+  model?: Model;
   date: string;
   season_label: string;
   previous_season: boolean;
@@ -77,6 +80,7 @@ type Data = {
   stats_error: string | null;
 };
 type Price = {
+  name?: string;
   total: number;
   over: number;
   under: number;
@@ -260,16 +264,17 @@ function Status({ game }: { game: Game }) {
   );
 }
 function PriceLine({ price }: { price?: Price }) {
+  const book = price?.name || "Market";
   return (
     <div
       className="fp-price"
       title={
         price
-          ? `FanDuel updated ${timestamp(price.updated_at)}`
-          : "No matching FanDuel first-period market"
+          ? `${book} updated ${timestamp(price.updated_at)}`
+          : "No matching first-period market"
       }
     >
-      <span>FanDuel 1P</span>
+      <span>{book} 1P</span>
       {price ? (
         <>
           <strong>{price.total}</strong>
@@ -422,6 +427,7 @@ function PeriodCard({
             <strong>{m.game.home.abbrev}</strong>
           </div>
         </div>
+        {m.projection && !["PPD","CNCL"].includes(m.game.schedule_state) && <ProjectionStrip forecast={m.projection} />}
         <ComparisonRow
           label="1P goals for / G"
           a={a.gf_pg}
@@ -1147,8 +1153,12 @@ function PeriodContent({
                 team-game pairs excluded.
               </p>
             )}
+            {data.model && <ModelEvidence model={data.model} />}
             {id && match ? (
               <>
+                {match.projection && !["PPD","CNCL"].includes(match.game.schedule_state) && (
+                  <ProjectionDetail key={match.game.id} forecast={match.projection} away={match.away} home={match.home} />
+                )}
                 <div className="two-columns fp-details">
                   {[match.away, match.home].map((s) => (
                     <section key={s.team.id}>
