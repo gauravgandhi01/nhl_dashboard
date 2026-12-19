@@ -181,7 +181,7 @@ test("shared player props render in expansion, lines, and only on-slate relevant
     const stampBox = await panel.locator(".prop-panel-heading span").boundingBox();
     const labelBox = await panel.locator(".prop-market-label").first().boundingBox();
     expect(Math.abs(stampBox!.x - labelBox!.x)).toBeLessThanOrEqual(2);
-    await expect(panel.locator(".prop-market-row")).toHaveCount(5);
+    await expect(panel.locator(".prop-market-label")).toHaveText(["Assists", "Goals", "Points", "Shots on goal"]);
     await expect(panel.locator(".prop-market-row .prop-count").first()).not.toContainText("L5");
     const points = panel
       .locator(".prop-market-row")

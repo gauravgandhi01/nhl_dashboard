@@ -101,6 +101,21 @@ def test_explicit_fetch_cache_rosters_identity_and_provider_failures(tmp_path, m
         if mode == 'success':
             assert set(a['games']['2026020001']['players']) == {'13'}
             assert len(calls) == 2
+            # A later empty market cannot erase the last available pregame prices.
+            original = a['games']['2026020001']
+            e['bookmakers'] = []
+            await service.refresh_game(game, [e])
+            latest = service.cached(game)
+            assert latest['status'] == 'stale' and latest['players'] == original['players']
+            assert latest['retrieved_at'] == original['retrieved_at']
+            count = len(calls)
+            for state in ('LIVE', 'CRIT', 'FINAL', 'OFF'):
+                game['gameState'] = state
+                result = await service.view('2026-09-29', refresh=True, force=True)
+                locked = result['games']['2026020001']
+                assert not locked['eligible'] and locked['players'] == original['players']
+                assert len(calls) == count
+            game['gameState'] = 'FUT'
             store.db.execute('UPDATE player_prop_odds SET fetched=0,attempted=0'); store.db.commit()
             def fail(request): return httpx.Response(403)
             await store.client.aclose(); store.client = httpx.AsyncClient(transport=httpx.MockTransport(fail))

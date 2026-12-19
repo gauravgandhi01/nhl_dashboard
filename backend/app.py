@@ -126,6 +126,11 @@ async def slate(date: Date | None = None):
     return await app.state.dashboard.slate(date.isoformat() if date else today_et())
 
 
+@app.get('/api/scores')
+async def scores(date: Date | None = None):
+    return await app.state.dashboard.scores(date.isoformat() if date else today_et())
+
+
 @app.get('/api/players')
 async def players(date: Date | None = None, scope: Literal['league', 'tonight'] = 'tonight'):
     day = date.isoformat() if date else today_et()

@@ -149,6 +149,8 @@ class PlayerProps:
                 raise PropUnavailable('Odds response does not match the requested NHL matchup')
             result = {**normalize_props(body, roster), 'event_id': eid, 'roster_sources': sources,
                       'usage': dict(self.client.usage)}
+            if not result['players'] and self.cached(game)['players']:
+                raise PropUnavailable('No player prices returned. Keeping the last pregame snapshot.')
             self.p.store.db.execute('INSERT OR REPLACE INTO player_prop_odds VALUES(?,?,?,?,?,NULL)',
                 (game['id'], VERSION, json.dumps(result), now, now))
             self.p.store.db.commit()

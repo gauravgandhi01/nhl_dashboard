@@ -230,13 +230,18 @@ class Providers:
         self.locks = {}
 
     async def nhl(self, path, ttl=600, *, store_body=True):
+        if path.startswith('score/') and ttl < 600:
+            return await self.store.fetch(f'{WEB}/{path}', 'NHL', ttl, object_json,
+                                          store_body=store_body, failure_ttl=ttl)
         return await self.store.fetch(f'{WEB}/{path}', 'NHL', ttl, object_json, store_body=store_body)
 
-    async def stats(self, report, season, extra='', is_game=True):
-        params = {'isGame': str(is_game).lower(), 'cayenneExp': f'seasonId={season} and gameTypeId=2{extra}',
-                  'limit': 100, 'start': 0,
-                  'sort': json.dumps(([{'property': 'gameId', 'direction': 'DESC'}] if is_game else []) +
-                                     [{'property': 'teamId' if report.startswith('team/') else 'playerId', 'direction': 'ASC'}])}
+    async def stats(self, report, season, *, is_game=True):
+        # NHL Stats requires ordered season bounds and compact sort JSON.
+        sort = [{'property': 'gameId', 'direction': 'DESC'}] if is_game else []
+        sort.append({'property': 'teamId' if report.startswith('team/') else 'playerId', 'direction': 'ASC'})
+        params = {'isAggregate': 'false', 'isGame': str(is_game).lower(),
+                  'sort': json.dumps(sort, separators=(',', ':')), 'start': 0, 'limit': 100,
+                  'cayenneExp': f'gameTypeId=2 and seasonId<={season} and seasonId>={season}'}
         rows, metas = [], []
         while True:
             feed = await self.store.fetch(f'{STATS}/{report}', 'NHL Stats', 21600, stats_json, params)

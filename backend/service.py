@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from datetime import datetime
+from datetime import date as Date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .cache import Feed
@@ -33,9 +33,47 @@ def game_info(game, goalies):
     return {'id': game['id'], 'date': game.get('gameDate'), 'season': game.get('season'),
             'start': game.get('startTimeUTC'), 'state': game.get('gameState'),
             'schedule_state': game.get('gameScheduleState'), 'game_type': game.get('gameType'),
-            'venue': display_name(game.get('venue')), 'period': game.get('periodDescriptor', {}).get('number'),
+            'venue': display_name(game.get('venue')), 'period': (game.get('periodDescriptor') or {}).get('number') or game.get('period'),
             'clock': game.get('clock'), 'away': {**team_info(game['awayTeam']), 'starter': starters['away']},
             'home': {**team_info(game['homeTeam']), 'starter': starters['home']}}
+
+
+def scoring_summary(game):
+    """Keep NHL scoring order and repeated scorers. Shootout attempts aren't player goals."""
+    goals = game.get('goals')
+    if not isinstance(goals, list):
+        return None
+    teams = {game['awayTeam']['abbrev'], game['homeTeam']['abbrev']}
+    summary = []
+    for goal in goals:
+        if not isinstance(goal, dict) or (goal.get('periodDescriptor') or {}).get('periodType') == 'SO':
+            continue
+        team = display_name(goal.get('teamAbbrev'))
+        scorer = display_name(goal.get('name')) or display_name(goal.get('lastName'))
+        if team not in teams or not scorer:
+            continue
+        assists = goal.get('assists')
+        names = None
+        if isinstance(assists, list):
+            names = [display_name(a.get('name')) for a in assists if isinstance(a, dict) and a.get('name')]
+            if assists and not names:
+                names = None
+        summary.append({'team': team, 'scorer': scorer, 'assists': names})
+    return summary
+
+
+def score_payload(date, games, feed, goalies=None):
+    states = {g.get('gameState') for g in games if playable_game(g)}
+    interval = None
+    if states & {'LIVE', 'CRIT'}:
+        interval = 20
+    elif states & {'FINAL', 'OVER'} or (date == today_et() and states & {'FUT', 'PRE'}):
+        interval = 60
+    return {'date': date, 'scores_stale': feed.stale, 'score_refresh_seconds': interval,
+            'games': [{**game_info(g, goalies),
+                       'period_type': (g.get('periodDescriptor') or {}).get('periodType')
+                                      or (g.get('gameOutcome') or {}).get('lastPeriodType'),
+                       'goals': scoring_summary(g)} for g in games]}
 
 
 def clock_seconds(value):
@@ -104,6 +142,19 @@ class Dashboard:
     def __init__(self, providers: Providers):
         self.p = providers
 
+    async def score_feed(self, date):
+        # West Coast games often continue into the next Eastern calendar day.
+        today = Date.fromisoformat(today_et())
+        current = today - timedelta(days=1) <= Date.fromisoformat(date) <= today
+        return await self.p.nhl(f'score/{date}', 15 if current else 600)
+
+    async def scores(self, date):
+        feed = await self.score_feed(date)
+        games = (feed.data or {}).get('games')
+        if not isinstance(games, list):
+            return {'date': date, 'error': 'NHL scores unavailable', 'scores_stale': True}
+        return score_payload(date, games, feed)
+
     async def next_game_date(self, date):
         """Next Eastern date after `date` with a game that is not postponed or canceled."""
         cursor = date
@@ -132,7 +183,7 @@ class Dashboard:
         return None
 
     async def slate(self, date):
-        scores, goalies = await asyncio.gather(self.p.nhl(f'score/{date}', 600), self.p.goalies(date))
+        scores, goalies = await asyncio.gather(self.score_feed(date), self.p.goalies(date))
         if scores.data is None or not isinstance(scores.data.get('games'), list):
             return {'date': date, 'games': [], 'error': 'The NHL schedule is unavailable.', 'sources': latest_sources([scores, goalies])}
         games = sorted(scores.data['games'], key=lambda g: g.get('startTimeUTC', ''))
@@ -156,14 +207,13 @@ class Dashboard:
                 sources.extend([roster, schedule])
             forms = {tid: last_five((schedule.data or {}).get('games', []), tid)
                      for tid, (_, schedule) in contexts.items()}
-            form_game_ids = sorted({entry['game_id'] for form in forms.values() for entry in form})
+            form_game_ids = {entry['game_id'] for form in forms.values() for entry in form}
             if form_game_ids:
-                game_filter = ' and (' + ' or '.join(f'gameId={gid}' for gid in form_game_ids) + ')'
-                historical_goalies = await self.p.stats('goalie/summary', season, extra=game_filter, is_game=True)
+                historical_goalies = await self.p.stats('goalie/summary', season)
                 sources.append(historical_goalies)
                 starters_by_game = defaultdict(list)
                 for row in historical_goalies.data or []:
-                    if number(row.get('gamesStarted')) == 1:
+                    if row.get('gameId') in form_game_ids and number(row.get('gamesStarted')) == 1:
                         abbrev = ALIASES.get(row.get('teamAbbrev'), row.get('teamAbbrev'))
                         starters_by_game[(str(row.get('gameId')), abbrev)].append(row)
                 for tid, form in forms.items():
@@ -202,7 +252,7 @@ class Dashboard:
                                         'signals': matchup_signals(game, tid, (schedule.data or {}).get('games', []) if not schedule.stale else [])}
                 comparisons[str(game['id'])] = comparison
         next_date = None if any(playable_game(g) for g in games) else await self.next_game_date(date)
-        return {'date': date, 'games': [game_info(g, goalies.data) for g in games],
+        return {**score_payload(date, games, scores, goalies.data),
                 'comparisons': comparisons, 'sources': latest_sources(sources), 'error': None,
                 'next_date': next_date}
 
@@ -239,19 +289,20 @@ class Dashboard:
         raw_team = game[side + 'Team']
         abbrev, tid = raw_team['abbrev'], raw_team['id']
         summary, pp, pk, roster, schedule, lineup = await asyncio.gather(
-            self.p.stats('team/summary', season, f' and teamId={tid}'),
-            self.p.stats('team/powerplay', season, f' and teamId={tid}'),
-            self.p.stats('team/penaltykill', season, f' and teamId={tid}'),
+            self.p.stats('team/summary', season),
+            self.p.stats('team/powerplay', season),
+            self.p.stats('team/penaltykill', season),
             self.p.nhl(f'roster/{abbrev}/current', 3600),
             self.p.nhl(f'club-schedule-season/{abbrev}/{season}', 600), self.p.lineup(abbrev))
         stat_schedule = schedule
         sources = [summary, pp, pk, roster, schedule, lineup]
         game_map = {r['id']: r for r in (stat_schedule.data or {}).get('games', [])}
-        pp_map = {r['gameId']: r for r in pp.data or []}
-        pk_map = {r['gameId']: r for r in pk.data or []}
+        # Both teams share the cached season reports, including two rows per game.
+        pp_map = {r['gameId']: r for r in pp.data or [] if r.get('teamId') == tid}
+        pk_map = {r['gameId']: r for r in pk.data or [] if r.get('teamId') == tid}
         rows = [{**r, **{k: pp_map.get(r['gameId'], {}).get(k) for k in ['powerPlayGoalsFor', 'ppOpportunities']},
                  **{k: pk_map.get(r['gameId'], {}).get(k) for k in ['ppGoalsAgainst', 'timesShorthanded']}}
-                for r in summary.data or [] if r.get('gameDate', '') <= today_et()
+                for r in summary.data or [] if r.get('teamId') == tid and r.get('gameDate', '') <= today_et()
                 and (stat_schedule.data is None or game_map.get(r['gameId'], {}).get('gameState') in ['OFF', 'FINAL'])]
         selected = recent(rows, window)
         ids = {str(r['gameId']) for r in selected}
@@ -290,8 +341,7 @@ class Dashboard:
         goalie_players = [p for p in players if p['position'] == 'G']
         goalie_feed = Feed(None, 'NHL Stats', 'https://api.nhle.com/stats/rest/en/goalie/summary', error='Goalie roster unavailable')
         if goalie_players:
-            clause = ' and (' + ' or '.join(f"playerId={p['id']}" for p in goalie_players) + ')'
-            goalie_feed = await self.p.stats('goalie/summary', season, clause)
+            goalie_feed = await self.p.stats('goalie/summary', season)
         sources.append(goalie_feed)
         for goalie in goalie_players:
             samples = recent([r for r in goalie_feed.data or [] if r['playerId'] == goalie['id']

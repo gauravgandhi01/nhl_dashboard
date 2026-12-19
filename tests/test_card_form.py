@@ -24,12 +24,13 @@ def test_card_form_uses_actual_starters_by_game_and_team(unavailable):
                                         'gameState': 'OFF'} for i in range(1, 7)]}, 'NHL', path)
             return Feed({}, 'NHL', path)
 
-        async def stats(self, report, season, extra='', is_game=True):
+        async def stats(self, report, season, *, is_game=True):
             if not is_game:
                 return Feed([], 'NHL Stats', report)
             assert report == 'goalie/summary' and season == 20262027
-            self.history_calls.append(extra)
+            self.history_calls.append((report, season))
             rows = [
+                {'gameId': 2026020001, 'teamAbbrev': 'COL', 'gamesStarted': 1, 'goalieFullName': 'Older Starter'},
                 {'gameId': 2026020006, 'teamAbbrev': 'COL', 'gamesStarted': 0, 'goalieFullName': 'Away Relief'},
                 {'gameId': 2026020006, 'teamAbbrev': 'COL', 'gamesStarted': 1, 'goalieFullName': 'Away Starter'},
                 {'gameId': 2026020006, 'teamAbbrev': 'DAL', 'gamesStarted': 1, 'goalieFullName': 'Home Starter'},
@@ -55,9 +56,7 @@ def test_card_form_uses_actual_starters_by_game_and_team(unavailable):
     assert all((entry['goals_for'], entry['goals_against']) == (2, 3) for entry in away)
     assert all((entry['goals_for'], entry['goals_against']) == (3, 2) for entry in home)
     assert [entry['game_id'] for entry in away] == list(range(2026020002, 2026020007))
-    assert len(fake.history_calls) == 1
-    assert 'gameId=2026020001' not in fake.history_calls[0]
-    assert all(fake.history_calls[0].count(f'gameId={gid}') == 1 for gid in range(2026020002, 2026020007))
+    assert fake.history_calls == [('goalie/summary', 20262027)]
     assert any(source['url'] == 'historical-goalies' for source in result['sources'])
     if unavailable:
         assert all(entry['starting_goalie'] is None for entry in away + home)

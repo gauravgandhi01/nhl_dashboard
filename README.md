@@ -24,6 +24,14 @@ game keeps the empty state and, when known, a button to the next date that has
 one. `next_date` comes from the NHL schedule week, skipping postponed-only days
 and looking at most four weeks ahead. A failed schedule read leaves the button off.
 
+During the slate, expand a live or final score above Upcoming to see each goal
+in order, with assists in parentheses. Started and Final cards show the same
+summary inline. When no upcoming games remain, the page opens on Started.
+Shootouts count toward the official score but do not add player goals.
+The visible home page checks the NHL score feed every 20 seconds during live
+play and every minute while waiting for today's games or final confirmation.
+Failed updates keep the last scores visible with a warning.
+
 ## Start
 
 From this folder:
@@ -234,6 +242,15 @@ The page defaults to **On slate**, which
 recomputes the top ten among players whose current teams play on the selected
 date. Scheduled-team badges are not player/goalie participation confirmations.
 
+On slate shows 🔒 for live and completed games. Skater odds stay at the most
+recent saved pregame snapshot, with its time available on hover. A final ✓
+means at least one point or goal on the corresponding board, regardless of
+the displayed betting line. ✕ means zero. Shots on goal show only the final
+count, including zero. Goalie results use
+the decision, 0–1 goals allowed in a start, or an official shutout in a start.
+No result is shown for TOI, missing stats, or players without an applicable
+appearance. The selected game's result stays separate from pregame rankings.
+
 Only NHL regular-season appearances count, before the selected date (capped before
 today for future dates). Last ten and active streaks stay within the selected
 season and follow players across trades; postseason and preseason are excluded. Missed games
@@ -256,8 +273,10 @@ results remain empty. Short season samples are not inflated to ten appearances.
 snapshot. Player and streak snapshots carry a version so older cross-season payloads
 are rebuilt rather than displayed. A single background build per cutoff reuses the NHL game-log cache,
 persists normalized records, and refreshes every six hours. Failures/partial data
-retry after ten minutes and retain last-good snapshots. The page polls only while
-building, pauses in hidden tabs, and never polls live scores. Date/scope changes
+retry after ten minutes and retain last-good snapshots. The page polls during
+builds and checks today's On slate game states once a minute until games are
+official. Hidden tabs pause updates. Game status changes only read cached odds.
+Date/scope changes
 do not mutate any upstream data. First league-wide loads may take a minute.
 
 ## Matchup Moneylines, Game Totals, and Player-Prop Coverage
@@ -494,15 +513,16 @@ to its actual URL. Install Chromium once with `npx playwright install chromium`.
 Use Node.js 22+ for npm commands. The project-local fallback binaries are under
 `.runtime/node_modules/node/bin` and `.runtime/node_modules/npm/bin`.
 
-Read-only API: `/api/slate?date=YYYY-MM-DD`, `/api/players?date=YYYY-MM-DD&scope=league|tonight`,
+Read-only API: `/api/slate?date=YYYY-MM-DD`, `/api/scores?date=YYYY-MM-DD`,
+`/api/players?date=YYYY-MM-DD&scope=league|tonight`,
 `/api/goalies?date=YYYY-MM-DD`,
 `/api/matchups/{gameId}?window=season|last10`, and `/api/health`.
 FastAPI's schema and interactive reference are available at `/docs`.
 
 Futures models and historical research are intentionally deferred. Existing
 sibling projects remain independently runnable and are not runtime dependencies.
-Daily cards and detailed pages refresh on navigation or manual refresh only.
-There are no live score displays, live filters, or automatic polling.
+Home score updates use a separate read-only request. They leave comparison
+stats and saved odds in place and do not spend odds credits.
 
 Lineup TOI is joined by NHL player ID using the shared verified name aliases (including
 Gabe/Gabriel Perreault). Missing TOI labels distinguish unmatched lineup names, no

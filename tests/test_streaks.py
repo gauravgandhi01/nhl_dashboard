@@ -109,6 +109,7 @@ def test_snapshot_build_dedup_slate_scope_failures_and_no_games(tmp_path,monkeyp
             failed=False
             async def stats(self,report,season,*args,**kwargs):
                 assert season == 20262027
+                assert not args and kwargs == {'is_game': False}
                 return Feed(None if self.failed else [{'playerId':1,'gamesPlayed':10}], 'NHL',report)
             async def nhl(self,path,*args):
                 if path.startswith('score'):
@@ -117,7 +118,9 @@ def test_snapshot_build_dedup_slate_scope_failures_and_no_games(tmp_path,monkeyp
                     data={'forwards':[{'id':1,'firstName':{'default':'A'},'lastName':{'default':'Player'},'positionCode':'C'}]} if 'CAR' in path else {'forwards':[]}
                 else:
                     season=int(path.split('/')[-2])
-                    data={'seasonId':season,'gameTypeId':2,'playerStatsSeasons':[{'season':season,'gameTypes':[2]}],'gameLog':[{**row(i, 2026), 'gameDate': f'2026-09-{i:02}'} for i in range(1,12)]}
+                    games = [{**row(i, 2026), 'gameDate': f'2026-09-{i:02}'} for i in range(1,12)]
+                    games += [row(12, 2026, points=99, gameDate='2026-09-28'), row(13, 2026, points=99)]
+                    data={'seasonId':season,'gameTypeId':2,'playerStatsSeasons':[{'season':season,'gameTypes':[2]}],'gameLog':games}
                 return Feed(data,'NHL',path)
         fake=Fake();fake.store=store;service=Streaks(fake)
         try:
@@ -133,10 +136,25 @@ def test_snapshot_build_dedup_slate_scope_failures_and_no_games(tmp_path,monkeyp
             await task
             view=await service.view('2026-09-28','tonight')
             assert view['ready'] and view['boards'][0]['entries'][0]['matchups'][0]['opponent']=='BOS'
+            assert view['boards'][0]['entries'][0]['value'] == 10
+            assert view['boards'][0]['entries'][0]['latest_game'] == '2026-09-11'
             store.db.execute('UPDATE streak_snapshots SET fetched=0,attempted=0');store.db.commit()
             fake.failed=True;service.ensure_build(key);await service.tasks[key]
             view=await service.view('2026-09-28')
             assert view['ready'] and view['stale'] and view['error']
+            assert 'last verified snapshot' in view['error']
+            failed = '2026-09-27'
+            await service.view(failed)
+            await service.tasks[failed]
+            view = await service.view(failed)
+            assert not view['ready'] and 'Retry' in view['error'] and 'snapshot' not in view['error']
+            store.db.execute('UPDATE streak_snapshots SET attempted=0 WHERE cutoff=?', (failed,))
+            store.db.commit()
+            fake.failed = False
+            retry = await service.view(failed)
+            assert retry['build']['status'] == 'building' and retry['error'] is None
+            await service.tasks[failed]
+            assert (await service.view(failed))['ready']
         finally:await service.close();await store.close()
     asyncio.run(scenario())
 
@@ -209,3 +227,77 @@ def test_toi_scope_window_and_snapshot_reuse(tmp_path):
         finally:
             await service.close(); await store.close()
     asyncio.run(scenario())
+
+
+def test_on_slate_locks_and_final_results_are_per_game_and_player(tmp_path, monkeypatch):
+    import json
+    import time
+    from backend.streaks import SNAPSHOT_VERSION
+    date = '2026-11-12'
+    monkeypatch.setattr('backend.streaks.today_et', lambda: date)
+
+    async def scenario():
+        store = Store(tmp_path / 'slate.sqlite3')
+        games = [{'id': 2026020000 + i, 'gameState': state, 'awayTeam': {'abbrev': 'CAR'},
+                  'homeTeam': {'abbrev': 'BOS'}} for i, state in enumerate(['FUT', 'PRE', 'LIVE', 'CRIT', 'FINAL', 'OFF'])]
+        games.append({**games[4], 'id': 2026020099, 'gameScheduleState': 'PPD'})
+        box_calls = []
+
+        class Fake:
+            async def nhl(self, path, ttl):
+                if path.startswith('score/'):
+                    return Feed({'games': games}, 'NHL', path)
+                box_calls.append(path)
+                if '2026020005' in path:
+                    return Feed(None, 'NHL', path)
+                box = {**games[4], 'playerByGameStats': {
+                    'awayTeam': {'defense': [{'playerId': 1, 'points': 2, 'goals': 0, 'sog': 1, 'toi': '20:11'},
+                                             {'playerId': 2, 'points': 0, 'toi': '00:00'}]},
+                    'homeTeam': {'forwards': [{'playerId': 3, 'points': 1, 'toi': '10:00'}]}}}
+                return Feed(box, 'NHL', path)
+        fake = Fake()
+        fake.store = store
+        service = Streaks(fake)
+        entries = {}
+        for pid in (1, 2, 3):
+            for key, entry in entries_for({**player(), 'id': pid}, [row(1, 2026)], True).items():
+                entries.setdefault(key, []).append(entry)
+        store.db.execute('INSERT INTO streak_snapshots VALUES(?,?,?,?,NULL)',
+                         (date, json.dumps({'version': SNAPSHOT_VERSION, 'entries': entries}), time.time(), time.time()))
+        store.db.commit()
+        try:
+            league = await service.view(date, 'league')
+            assert not box_calls and league['refresh_seconds'] is None
+            assert all('status' not in m for m in league['boards'][0]['entries'][0]['matchups'])
+            slate = await service.view(date, 'tonight')
+            assert slate['refresh_seconds'] == 60
+            assert box_calls == ['gamecenter/2026020004/boxscore', 'gamecenter/2026020005/boxscore']
+            boards = {b['id']: b['entries'] for b in slate['boards']}
+            matches = boards['points10'][0]['matchups']
+            assert [m.get('status') for m in matches] == [None, None, 'live', 'live', 'final', 'final']
+            assert all('result' not in m for i, m in enumerate(matches) if i != 4)
+            for key in ['points10', 'point_streak', 'shots10']:
+                assert boards[key][0]['matchups'][4]['result']['hit']
+            for key in ['goals10', 'goal_streak']:
+                assert boards[key][0]['matchups'][4]['result'] == {'hit': False, 'label': '0 G'}
+            assert 'result' not in boards['toi_forward_last10'][0]['matchups'][4]
+            assert all('result' not in p['matchups'][4] for p in boards['points10'][1:])
+            assert boards['points10'][0]['value'] == 1
+        finally:
+            await service.close()
+            await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_final_marks_only_grade_verified_decisions_and_starts():
+    from backend.streaks import game_result
+    assert game_result('shots10', {'goals': 0}) is None
+    assert game_result('win_streak', {'decision': 'W'})['hit']
+    assert not game_result('win_streak', {'decision': 'O'})['hit']
+    assert game_result('win_streak', {'decision': 'ND'}) is None
+    assert game_result('low_ga10', {'starter': True, 'goalsAgainst': 1})['hit']
+    assert not game_result('low_ga10', {'starter': True, 'goalsAgainst': 2})['hit']
+    assert game_result('low_ga10', {'starter': False, 'goalsAgainst': 0}) is None
+    assert game_result('shutouts10', {'starter': True, 'goalsAgainst': 0}) is None
+    assert game_result('shutouts10', {'starter': True, 'shutouts': 1})['hit']

@@ -193,6 +193,7 @@ export function usePlayerProps(date: string, gameId?: number, enabled = true) {
     busy,
     error,
     load: (id?: number) => void request(true, id ?? gameId),
+    readCache: () => void request(false),
   };
 }
 
@@ -505,6 +506,7 @@ export function CompactProps({
   countsOnHover = false,
   showCounts = true,
   showSnapshot = true,
+  locked = false,
 }: {
   state: PropsState;
   gameId: number;
@@ -516,6 +518,7 @@ export function CompactProps({
   countsOnHover?: boolean;
   showCounts?: boolean;
   showSnapshot?: boolean;
+  locked?: boolean;
 }) {
   const game = state.data?.games[String(gameId)];
   const player = playerId != null ? game?.players[String(playerId)] : undefined;
@@ -534,9 +537,12 @@ export function CompactProps({
     return [{ f, line, binary, over, under, label }];
   });
   if (!rows.length) return null;
+  const isLocked = locked || game?.eligible === false;
   return (
     <div
       className={`compact-props ${family ? "single-prop" : ""}`}
+      data-locked={isLocked || undefined}
+      title={isLocked && game ? `Saved odds · ${stamp(game.retrieved_at)}` : undefined}
       aria-label="Quick player odds"
     >
       {rows.map(({ f, line, binary, over, under, label }) => {
@@ -574,8 +580,8 @@ export function CompactProps({
           </div>
         );
       })}
-      {showSnapshot && game && !game.eligible && (
-        <span className="prop-snapshot">Pregame snapshot</span>
+      {showSnapshot && game && isLocked && (
+        <span className="prop-snapshot" title={`Last pregame snapshot · ${stamp(game.retrieved_at)}`}>Pregame snapshot</span>
       )}
     </div>
   );

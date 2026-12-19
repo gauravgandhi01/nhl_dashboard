@@ -54,6 +54,7 @@ def test_compaction_keeps_current_season_stats_and_drops_the_rest(tmp_path, monk
     put(store, f'https://api.nhle.com/stats/rest/en/team/goalsbyperiod?cayenneExp=seasonId%3D{season}%20and%20gameTypeId%3D2', b'goals')
     put(store, f'https://api.nhle.com/stats/rest/en/skater/summary?cayenneExp=seasonId%3D{season}%20and%20gameDate%3C%27{today}%27', b'daily')
     put(store, f'https://api.nhle.com/stats/rest/en/team/summary?cayenneExp=seasonId%3D{previous}%20and%20gameTypeId%3D2', b'old-stats')
+    put(store, f'https://api.nhle.com/stats/rest/en/skater/summary?cayenneExp=gameTypeId%3D2+and+seasonId%3C%3D{previous}+and+seasonId%3E%3D{previous}', b'old-range')
     put(store, 'https://api-web.nhle.com/v1/gamecenter/2025020001/play-by-play', b'old-pbp')
     put(store, 'https://api-web.nhle.com/v1/gamecenter/2026020001/play-by-play', b'new-pbp')
     put(store, f'https://api-web.nhle.com/v1/score/{today}', b'today')

@@ -32,7 +32,9 @@ export type Game = {
   game_type: number;
   venue: string;
   period: number | null;
-  clock: { timeRemaining: string } | null;
+  period_type?: string | null;
+  clock: { timeRemaining: string; inIntermission?: boolean } | null;
+  goals?: { team: string; scorer: string; assists: string[] | null }[] | null;
   away: Team & { starter: Starter };
   home: Team & { starter: Starter };
 };
@@ -89,6 +91,8 @@ export type Side = {
 export type SlateData = {
   date: string;
   games: Game[];
+  scores_stale?: boolean;
+  score_refresh_seconds?: number | null;
   comparisons?: Record<string, CardComparison>;
   sources: Source[];
   error: string | null;

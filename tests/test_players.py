@@ -54,6 +54,7 @@ def test_recent_games_strength_matching_missing_and_zero_values():
     ]
     result = recent_games(rows, mp, '2025-11-12')
     assert result[0] == {'game_id': 2025020003, 'date': '2025-11-03', 'opponent': 'BOS', 'home': False,
+                         'opponent_logo': 'https://assets.nhle.com/logos/nhl/svg/BOS_light.svg',
                          'goals': 0, 'assists': 0, 'points': 0, 'shots': 0, 'toi': 754,
                          'toi_5v5': 0, 'shot_attempts': 0}
     assert result[1]['home'] is True

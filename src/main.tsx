@@ -43,6 +43,7 @@ import { OddsAdmin } from "./OddsAdmin";
 import { usePlayerProps, PropsControls, PropsRefreshButton, CompactProps, type PropsState } from "./PlayerProps";
 import { useMoneylines, MoneylineControls, TeamMoneyline, GameTotal } from "./Moneylines";
 import { et, todayEt, formatDate, formatTimestamp } from "./dates";
+import { GoalList, Scoreboard, ScoreLine, ScoreStatus, isFinal, isLive, useScores } from "./SlateScores";
 
 const today = todayEt;
 const time = (value: string) =>
@@ -61,9 +62,8 @@ const fmt = (n: number | null | undefined, digits = 1, suffix = "") =>
   n == null ? "--" : n.toFixed(digits) + suffix;
 const record = (s: Stats) =>
   s.wins == null ? "--" : `${s.wins}-${s.losses}-${s.ot_losses}`;
-const isFinal = (g: Game) => ["OFF", "FINAL"].includes(g.state);
 const isUpcoming = (g: Game) => ["FUT", "PRE"].includes(g.state);
-const isStarted = (g: Game) => !isUpcoming(g);
+const isStarted = (g: Game) => isLive(g) || isFinal(g);
 const keyName = (value: string) =>
   value
     .normalize("NFKD")
@@ -211,7 +211,7 @@ function TopbarDateControls() {
 function GameStatus({ game }: { game: Game }) {
   if (game.schedule_state === "PPD")
     return <span className="status warning">Postponed</span>;
-  if (isFinal(game)) return <span className="status">Final</span>;
+  if (isLive(game) || isFinal(game)) return <ScoreStatus game={game} />;
   return (
     <span className="status">
       {time(game.start)} <span className="muted">ET</span>
@@ -427,6 +427,7 @@ function CardStats({
 }) {
   const a = comparison?.away,
     h = comparison?.home;
+  const scored = isLive(game) || isFinal(game);
   return (
     <div className="card-stats">
       <div className="card-matchup">
@@ -435,11 +436,12 @@ function CardStats({
           <span className="card-record" title="Team record (W–L–OT) and points">{cardRecord(game.away.record)}</span>
         </div>
         <span className="card-center-market">
+          {scored && <ScoreLine game={game} />}
           <span className="card-moneylines">
             <span className="card-ml-slot">
               <TeamMoneyline game={game} odds={odds} side="away" />
             </span>
-            <span className="eyebrow">AT</span>
+            <span className="eyebrow">{scored ? "" : "AT"}</span>
             <span className="card-ml-slot">
               <TeamMoneyline game={game} odds={odds} side="home" />
             </span>
@@ -451,6 +453,7 @@ function CardStats({
           <span className="card-record" title="Team record (W–L–OT) and points">{cardRecord(game.home.record)}</span>
         </div>
       </div>
+      {scored && <GoalList game={game} />}
       <CardMetric
         label="5v5 xG%"
         ranks={{ away: a?.ranks?.xgf_pct, home: h?.ranks?.xgf_pct }}
@@ -574,17 +577,18 @@ function Slate() {
   const { data, error, loading, refreshing, refresh } = useData<SlateData>(
     slateUrl,
   );
-  const [filter, setFilter] = useState("upcoming");
+  const [selection, setFilter] = useState<string | null>(null);
   const [b2bOnly, setB2bOnly] = useState(false);
   const [confirmedOnly, setConfirmedOnly] = useState(false);
   const odds = useMoneylines(date);
-  const games = data?.games || [];
+  const { games, stale } = useScores(data?.date === date ? data : null);
   useEffect(() => {
-    setFilter("upcoming");
+    setFilter(null);
     setB2bOnly(false);
     setConfirmedOnly(false);
   }, [date]);
   const playable = games.filter((g) => !postponedGame(g));
+  const filter = selection ?? (playable.length && !playable.some(isUpcoming) ? "started" : "upcoming");
   const card = (game: Game) => data?.comparisons?.[game.id];
   const hasBackToBack = (game: Game) =>
     [card(game)?.away, card(game)?.home].some((side) =>
@@ -594,12 +598,9 @@ function Slate() {
     [card(game)?.away, card(game)?.home].some((side) => side?.goalie.basis === "Confirmed");
   const statusCount = (key: string) =>
     playable.filter((g) => (key === "final" ? isFinal(g) : key === "started" ? isStarted(g) : isUpcoming(g))).length;
-  const filtered = playable.filter(
-    (g) =>
-      (filter === "final" ? isFinal(g) : filter === "started" ? isStarted(g) : isUpcoming(g)) &&
-      (!b2bOnly || hasBackToBack(g)) &&
-      (!confirmedOnly || hasConfirmedStarter(g)),
-  );
+  const matching = playable.filter(g => (!b2bOnly || hasBackToBack(g)) && (!confirmedOnly || hasConfirmedStarter(g)));
+  const started = [...matching.filter(isLive), ...matching.filter(isFinal)];
+  const filtered = filter === "started" ? started : matching.filter(filter === "final" ? isFinal : isUpcoming);
   const extraFilters = b2bOnly || confirmedOnly;
   const clearFilters = () => {
     setB2bOnly(false);
@@ -659,6 +660,8 @@ function Slate() {
           </div>
         </div>
       </div>
+      {stale && <p className="score-warning warning" role="status">Score updates unavailable. Showing the last saved scores.</p>}
+      {filter === "upcoming" && <Scoreboard games={started} />}
       {loading ? (
         <Loading />
       ) : error || data?.error ? (

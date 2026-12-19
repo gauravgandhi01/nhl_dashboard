@@ -1,5 +1,5 @@
 import { RefreshButton } from "./RefreshButton";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   RefreshCw,
@@ -31,7 +31,13 @@ type Entry = {
   seasons: string[];
   stale: boolean;
   recent: { date: string; value: number | string | null; opponent: string }[];
-  matchups: { game_id: number; opponent: string; home: boolean }[];
+  matchups: {
+    game_id: number;
+    opponent: string;
+    home: boolean;
+    status?: "live" | "final";
+    result?: { hit: boolean; label: string };
+  }[];
   log?: AppearanceLog | null;
 };
 type Board = {
@@ -54,6 +60,7 @@ type Data = {
   stale: boolean;
   error: string | null;
   build: { status: string; done: number; total: number };
+  refresh_seconds?: number | null;
   schedule_available: boolean;
   schedule_stale: boolean;
   coverage: {
@@ -80,7 +87,7 @@ function useStreaks(url: string) {
   useEffect(() => {
     let active = true,
       running = false,
-      pending = false;
+      delay = 0;
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     setData(null);
@@ -96,24 +103,24 @@ function useStreaks(url: string) {
         if (active) {
           setData(body);
           setError(null);
-          pending = body.build.status === "building";
+          delay = body.build.status === "building" ? 3000 : (body.refresh_seconds || 0) * 1000;
         }
       } catch (e) {
         if (active) {
           setError(e instanceof Error ? e.message : "Streaks unavailable");
-          pending = false;
+          delay = 0;
         }
       } finally {
         running = false;
         if (active) {
           setBusy(false);
-          if (pending && !document.hidden) timer = setTimeout(load, 3000);
+          if (delay && !document.hidden) timer = setTimeout(load, delay);
         }
       }
     };
     const visibility = () => {
       clearTimeout(timer);
-      if (!document.hidden && pending) void load();
+      if (!document.hidden && delay) void load();
     };
     document.addEventListener("visibilitychange", visibility);
     void load();
@@ -144,10 +151,11 @@ function Leaderboard({
 }) {
   const streak = board.id.endsWith("streak");
   const toi = board.unit === "seconds";
+  const shots = board.id === "shots10";
   const lastTen =
     board.id.endsWith("10") || board.period.toLowerCase().includes("last 10");
   const Icon =
-    toi ? Clock3 : board.id === "shots10"
+    toi ? Clock3 : shots
       ? Crosshair
       : board.id === "win_streak"
         ? Trophy
@@ -200,9 +208,22 @@ function Leaderboard({
                       <Link
                         key={m.game_id}
                         to={`/matchups/${m.game_id}?date=${date}`}
-                        title="Scheduled team matchup; player participation unconfirmed"
+                        title={m.status ? `Open matchup · ${m.status === "live" ? "In progress" : "Final"}` : "Scheduled team matchup; player participation unconfirmed"}
                       >
                         {m.home ? "vs" : "@"} {m.opponent}
+                        {m.status && (
+                          <span className={`streak-status ${m.status}`}>
+                            <span role="img" aria-label="Locked">🔒</span>
+                            {m.status === "live" ? "Live" : "Final"}
+                          </span>
+                        )}
+                        {m.status === "final" && m.result && (
+                          <span className={`streak-result ${shots ? "streak-shots" : m.result.hit ? "streak-hit" : "streak-miss"}`}
+                            title={`${board.title} · Final game result: ${m.result.label}`}
+                            aria-label={shots ? m.result.label : `${m.result.hit ? "Hit" : "Miss"} · ${m.result.label}`}>
+                            {!shots && (m.result.hit ? "✓ " : "✕ ")}{m.result.label}
+                          </span>
+                        )}
                       </Link>
                     ))}
                   </div>
@@ -214,8 +235,8 @@ function Leaderboard({
               {!toi && <div className="streak-odds">
                 {props && board.kind === "skater" && p.matchups.map(m => (
                   <CompactProps key={m.game_id} state={props} gameId={m.game_id} playerId={p.id}
-                    family={board.id === "shots10" ? "shots" : ["goals10", "goal_streak"].includes(board.id) ? "scorer" : "points"}
-                    showLabel={false} showCounts={false} />
+                    family={shots ? "shots" : ["goals10", "goal_streak"].includes(board.id) ? "scorer" : "points"}
+                    showLabel={false} showCounts={false} showSnapshot={false} locked={!!m.status} />
                 ))}
               </div>}
               <div
@@ -295,6 +316,21 @@ export function Streaks() {
   } = useStreaks(`/api/streaks?date=${date}&scope=${scope}&toi_window=${toiWindow}`);
   const data =
     response?.date === date && response.scope === scope && (response.toi_window || "last10") === toiWindow ? response : null;
+  // Re-read the shared cache at puck drop in case a later pregame snapshot
+  // was saved while this page was open. Never trigger a paid refresh here.
+  const previousLocks = useRef<{ date: string; ids: Set<number> } | null>(null);
+  useEffect(() => {
+    if (scope !== "tonight" || kind !== "skater") {
+      previousLocks.current = null;
+      return;
+    }
+    if (!data?.ready || !data.schedule_available || props.busy) return;
+    const ids = new Set(data.boards.flatMap(b => b.entries.flatMap(p =>
+      p.matchups.filter(m => m.status).map(m => m.game_id))));
+    const previous = previousLocks.current;
+    previousLocks.current = { date, ids };
+    if (previous?.date === date && [...ids].some(id => !previous.ids.has(id))) props.readCache();
+  }, [data, date, kind, scope, props.busy]);
   return (
     <>
       <div className="toolbar">
@@ -366,6 +402,14 @@ export function Streaks() {
                     </button>
                   ))}
                 </nav>
+                {scope === "tonight" && (
+                  <div className="streak-context">
+                    {data.season_label && <span>{data.season_label} regular season only · Rankings before {formatDate(data.as_of)}</span>}
+                    {data.boards.some(b => b.kind === kind && b.entries.some(p => p.matchups.some(m => m.status === "final"))) && (
+                      <span>{kind === "skater" ? "Goals and points · ✓ at least one · ✕ zero" : "Final results · ✓ met the board condition · ✕ missed"}</span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="streak-grid">
                 {data.boards

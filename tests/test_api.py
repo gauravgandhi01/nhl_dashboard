@@ -275,7 +275,11 @@ def test_pagination_advances_by_actual_page_size(tmp_path):
         store = Store(tmp_path / 'pagination.sqlite3')
         seen = []
         def respond(request):
-            offset = int(request.url.params['start'])
+            params = request.url.params
+            assert params['isAggregate'] == params['isGame'] == 'false'
+            assert params['sort'] == '[{"property":"playerId","direction":"ASC"}]'
+            assert params['cayenneExp'] == 'gameTypeId=2 and seasonId<=20252026 and seasonId>=20252026'
+            offset = int(params['start'])
             seen.append(offset)
             return httpx.Response(200, json={'data': [{'playerId': n} for n in range(offset, min(offset + 2, 5))], 'total': 5})
         await store.client.aclose()
@@ -409,6 +413,8 @@ def test_last_ten_excludes_live_game_and_preserves_advanced_coverage():
                      'ppOpportunities': 4, 'ppGoalsAgainst': 0, 'timesShorthanded': 2,
                      'timeOnIce': 3600, 'saves': 19, 'shotsAgainst': 20}
                     for i in range(1, 13)]
+            rows += [{**r, 'teamId': 6, 'playerId': 99, 'powerPlayGoalsFor': 0, 'ppGoalsAgainst': 2}
+                     for r in rows]
             return Feed(rows, 'NHL Stats', 'https://test.local/' + report)
         async def nhl(self, path, *args):
             data = {'goalies': [{'id': 5, 'firstName': {'default': 'Test'}, 'lastName': {'default': 'Goalie'}, 'positionCode': 'G'}]}
@@ -426,6 +432,8 @@ def test_last_ten_excludes_live_game_and_preserves_advanced_coverage():
             'away', 20252026, 'last10', Feed(advanced, 'MP', 'mp'), Feed(goalie_advanced, 'MP', 'mp-g'), Feed([], 'MP', 'mp-s'),
             Feed([], 'NHL', 'skaters'), Feed({}, 'ESPN', 'injuries'), {'name': None, 'status': 'Unknown'})
         assert result['summary']['games'] == 10
+        assert result['summary']['pp'] == 25 and result['summary']['pk'] == 100
+        assert all(r['teamId'] == 12 for r in result['recent'])
         assert result['recent'][0]['gameId'] == 11
         assert result['advanced']['games'] == 8
         assert result['goalies'][0]['summary']['games'] == 10

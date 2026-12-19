@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 DAY = 24 * 60 * 60
 GAME_LOG = re.compile(r'/game-log/(\d{8})/')
 CLUB_SCHEDULE = re.compile(r'/club-schedule-season/[^/]+/(\d{8})')
-SEASON_ID = re.compile(r'seasonId=(\d{8})')
+SEASON_ID = re.compile(r'seasonId[<>]?=(\d{8})')
 MONEYPUCK_YEAR = re.compile(r'/seasonPlayersSummary/(?:skaters|goalies)/(\d{4})\.zip')
 SCORE_DATE = re.compile(r'/score/(\d{4}-\d{2}-\d{2})')
 GOALIE_DATE = re.compile(r'/starting-goalies/(\d{4}-\d{2}-\d{2})')
