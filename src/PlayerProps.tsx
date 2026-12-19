@@ -11,6 +11,7 @@ export type Quote = {
   bookmaker: string;
   book: string;
   market?: string;
+  stale_at_capture?: boolean;
   source_side?: string;
   source_point?: number;
   updated_at: string | null;
@@ -78,7 +79,7 @@ const oddsNotConfigured =
 
 export function bestQuote(line: PropLine | undefined, side: string) {
   const all = line?.quotes.filter((q) => q.side === side) || [];
-  const fresh = all.filter((q) => !old(q));
+  const fresh = all.filter((q) => !(q.stale_at_capture ?? old(q)));
   return [...(fresh.length ? fresh : all)].sort(
     (a, b) =>
       (b.effective_price ?? b.price) - (a.effective_price ?? a.price) ||

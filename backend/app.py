@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .cache import Store
@@ -23,6 +24,7 @@ from .moneyline import Moneylines
 from .odds_client import odds_client, odds_configured
 from .odds_policy import expensive_refresh_after
 from .player_props import PlayerProps
+from .props_research import board as props_board
 from .stanley_cup import StanleyCup
 from .runtime_db import database_path
 from .retention import compact
@@ -113,6 +115,7 @@ async def lifespan(app):
 
 
 app = FastAPI(title='NHL Matchup Dashboard', lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=3)
 app.include_router(lineup_upload_router)
 
 
@@ -159,6 +162,19 @@ async def moneyline_refresh(date: Date | None = None):
 async def streaks(date: Date | None = None, scope: Literal['league', 'tonight'] = 'league',
                   toi_window: Literal['last5', 'last10', 'season'] = 'last10'):
     return await app.state.streaks.view(date.isoformat() if date else today_et(), scope, toi_window)
+
+
+@app.get('/api/props')
+async def props(date: Date | None = None):
+    result = await props_board(app.state.player_props, date.isoformat() if date else today_et())
+    return JSONResponse(odds_refresh_payload(result))
+
+
+@app.post('/api/props/stats')
+async def props_stats(date: Date | None = None, game_id: int | None = None):
+    result = await props_board(app.state.player_props, date.isoformat() if date else today_et(),
+                               update_logs=True, game_id=game_id)
+    return JSONResponse(odds_refresh_payload(result))
 
 
 @app.get('/api/player-props')

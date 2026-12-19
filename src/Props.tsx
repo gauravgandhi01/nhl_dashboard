@@ -1,0 +1,811 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Search, Star } from "lucide-react";
+import { et, formatTimestamp, todayEt } from "./dates";
+import { american, type Quote } from "./PlayerProps";
+import { RefreshButton } from "./RefreshButton";
+import { gameLogRows } from "./lineCounts";
+import {
+  buildRows,
+  implied,
+  markets,
+  type BoardData,
+  type BoardGame,
+  type BoardRow,
+  type Market,
+  type Side,
+} from "./propBoard";
+import "./props.css";
+
+const pct = (n?: number | null) => (n == null ? "—" : n.toFixed(1) + "%");
+const shift = (n: number) => (n > 0 ? "+" : "") + n.toFixed(1) + " pp";
+const stamp = (n: number) => formatTimestamp(new Date(n * 1000).toISOString());
+const normalized = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+const time = new Intl.DateTimeFormat("en-US", { timeZone: et, hour: "numeric", minute: "2-digit" });
+const gameLabel = (g: BoardGame) =>
+  ["OFF", "OVER", "FINAL"].includes(g.state)
+    ? "🔒 Final"
+    : ["LIVE", "CRIT"].includes(g.state)
+      ? "🔒 Live"
+      : !g.eligible
+        ? "🔒 Locked"
+        : time.format(new Date(g.start));
+const columns = {
+  player: "Player",
+  game: "Matchup",
+  point: "Line",
+  over: "Over",
+  under: "Under",
+  implied: "Implied",
+  fair: "No-vig",
+  change: "Move",
+  last5: "L5",
+  last10: "L10",
+  season: "Season",
+  defense: "Opp. rank",
+};
+type Sort = keyof typeof columns;
+function value(row: BoardRow, sort: Sort) {
+  switch (sort) {
+    case "player":
+      return row.player.name;
+    case "game":
+      return row.opponent;
+    case "over":
+    case "under":
+      return row[sort]?.effective_price;
+    case "last5":
+    case "last10":
+    case "season":
+      return row[sort].rate;
+    case "defense":
+      return row.defense?.rank;
+    case "fair":
+      return row.fair.value;
+    default:
+      return row[sort];
+  }
+}
+function compare(a: BoardRow, b: BoardRow, sort: Sort, asc: boolean) {
+  const x = value(a, sort),
+    y = value(b, sort);
+  if (x == null || y == null) return Number(x == null) - Number(y == null);
+  const diff = typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y);
+  return (
+    (asc ? diff : -diff) ||
+    Number(b.game.eligible) - Number(a.game.eligible) ||
+    b.season.n - a.season.n ||
+    a.player.name.localeCompare(b.player.name)
+  );
+}
+function Price({ quote }: { quote?: Quote }) {
+  if (!quote) return <>—</>;
+  const effective = Math.round(quote.effective_price ?? quote.price);
+  return (
+    <span
+      title={
+        quote.book +
+        " · " +
+        american(quote.price) +
+        (effective !== quote.price ? " · After fees " + american(effective) : "") +
+        (quote.stale_at_capture ? " · Older quote" : "")
+      }
+    >
+      <strong>{american(quote.price)}</strong>
+      <small>{quote.book}</small>
+    </span>
+  );
+}
+function Hits({ hit }: { hit: BoardRow["last5"] }) {
+  return (
+    <span className="pb-hit" title={hit.hits + " hits in " + hit.n + " decisions · " + hit.push + " pushes"}>
+      <strong>{hit.rate == null ? "—" : Math.round(hit.rate) + "%"}</strong>
+      <small>
+        {hit.n ? hit.hits + "/" + hit.n : "–"}
+        {hit.push ? " · " + hit.push + "P" : ""}
+      </small>
+      {hit.rate != null && (
+        <i>
+          <b style={{ width: hit.rate + "%" }} />
+        </i>
+      )}
+    </span>
+  );
+}
+function Trend({ row, compact = false }: { row: BoardRow; compact?: boolean }) {
+  const values = row.observations.map((o) => implied(o.quote.price));
+  const low = Math.min(...values),
+    span = Math.max(...values) - low;
+  const points = values.map((v, i) => [
+    4 + (212 * i) / (values.length - 1),
+    span ? 42 - (36 * (v - low)) / span : 24,
+  ]);
+  return (
+    <svg
+      className={compact ? "pb-spark" : "pb-chart"}
+      viewBox="0 0 220 48"
+      role="img"
+      aria-label="Implied probability by saved observation"
+    >
+      <polyline
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={compact ? 6 : 1.6}
+        points={points.map((p) => p.join(",")).join(" ")}
+      />
+      {!compact &&
+        points.map(([x, y], i) => {
+          const { quote, at } = row.observations[i];
+          return (
+            <circle key={i} cx={x} cy={y} r={3} fill="currentColor">
+              <title>
+                {stamp(at)} · {quote.book} {american(quote.price)} · {pct(values[i])}
+              </title>
+            </circle>
+          );
+        })}
+    </svg>
+  );
+}
+function Detail({ row, date }: { row: BoardRow; date: string }) {
+  const log = gameLogRows(row.player.log, row.market, row.point);
+  const obs = row.observations;
+  return (
+    <div className="pb-detail">
+      <section>
+        <h3>
+          {markets[row.market]} · {row.side} {row.point}
+        </h3>
+        {log?.rows.length ? (
+          <>
+            <p>Last {log.rows.length} appearances · newest first</p>
+            <div className="pb-log">
+              {log.rows.map(({ value, where, opponent }, i) => {
+                const hit = value != null && (row.side === "over" ? value > row.point : value < row.point);
+                return (
+                  <div key={i}>
+                    <b className={hit ? "hit" : value === row.point || value == null ? "" : "miss"}>
+                      {value ?? "–"}
+                    </b>
+                    <small>
+                      {where}
+                      {opponent || "–"}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+            <p>Game log saved {formatTimestamp(row.player.log_at)}</p>
+          </>
+        ) : (
+          <p>
+            {log
+              ? "No earlier appearances this season."
+              : "No saved appearances. Update NHL logs to check coverage."}
+          </p>
+        )}
+        <Link to={`/players?date=${date}&player=${row.player.id}`}>Player stats ↗</Link>
+        <Link to={`/matchups/${row.game.game_id}?date=${date}`}>Matchup ↗</Link>
+      </section>
+      <section>
+        <h3>
+          Price history · {row.side} {row.point}
+        </h3>
+        {obs.length > 1 ? (
+          <Trend row={row} />
+        ) : (
+          <p>One observation saved. Movement appears after the next matching quote.</p>
+        )}
+        {obs.map(({ at, quote }, i) => (
+          <div key={at} className="pb-observation">
+            <span>
+              {i === obs.length - 1
+                ? "Latest"
+                : i === 0
+                  ? "First seen"
+                  : i === obs.length - 2
+                    ? "Previous"
+                    : ""}
+            </span>
+            <time>{stamp(at)}</time>
+            <span>{quote.book}</span>
+            <b>{american(quote.price)}</b>
+          </div>
+        ))}
+        {row.main && row.firstPoint !== row.point && (
+          <p>
+            Main line moved from {row.firstPoint} to {row.point}.
+          </p>
+        )}
+      </section>
+      <section>
+        <h3>All books · {row.point}</h3>
+        <div className="pb-offer">
+          <span>Book</span>
+          <span>Over</span>
+          <span>Under</span>
+          <span>No-vig</span>
+        </div>
+        {row.offers.map((o) => (
+          <div className="pb-offer" key={o.book}>
+            <span>{(o.over || o.under)?.book}</span>
+            {(["over", "under"] as const).map((s) => {
+              const q = o[s];
+              return (
+                <span
+                  key={s}
+                  className={q && row[s]?.bookmaker === o.book ? "positive" : ""}
+                  title={q ? "After fees " + american(Math.round(q.effective_price ?? q.price)) : ""}
+                >
+                  {q ? american(q.price) : "—"}
+                </span>
+              );
+            })}
+            <span>{pct(o.pair?.value)}</span>
+          </div>
+        ))}
+        <p>
+          {row.fair.n
+            ? "Median of " +
+              row.fair.n +
+              " paired " +
+              (row.fair.n === 1 ? "book" : "books") +
+              " for the " +
+              row.side +
+              "."
+            : "No two-sided market for this line."}
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function useBoard(date: string) {
+  const [snapshot, setData] = useState<BoardData>();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const controller = useRef<AbortController | null>(null);
+  async function load(action = "read", game = "") {
+    controller.current?.abort();
+    const current = new AbortController();
+    controller.current = current;
+    const signal = current.signal;
+    setBusy(action);
+    setError("");
+    const params = new URLSearchParams({ date });
+    if (game) params.set("game_id", game);
+    try {
+      let warning = "";
+      if (action === "odds") {
+        const res = await fetch("/api/player-props/refresh?" + params, { method: "POST", signal });
+        if (!res.ok) throw new Error("Couldn’t refresh player odds.");
+        warning = (await res.json()).error || "";
+      }
+      const res = await (action === "logs"
+        ? fetch("/api/props/stats?" + params, { method: "POST", signal })
+        : fetch("/api/props?date=" + date, { signal }));
+      if (!res.ok) throw new Error("Couldn’t load the props board.");
+      const body: BoardData = await res.json();
+      if (!signal.aborted) {
+        setNow(Date.now());
+        setData(body);
+        setError(warning || body.error || "");
+      }
+    } catch (e) {
+      if (!signal.aborted) setError(e instanceof Error ? e.message : "Props unavailable.");
+    } finally {
+      if (!signal.aborted) setBusy("");
+    }
+  }
+  useEffect(() => {
+    void load();
+    return () => controller.current?.abort();
+  }, [date]);
+  // Lock at the scheduled start even if the board stays open. No polling.
+  const [now, setNow] = useState(Date.now);
+  const data = useMemo(() => {
+    if (!snapshot) return undefined;
+    const games = Object.fromEntries(
+      Object.entries(snapshot.games).map(([id, game]) => [
+        id,
+        game.eligible && Date.parse(game.start) <= now ? { ...game, eligible: false } : game,
+      ]),
+    );
+    return { ...snapshot, games } as BoardData;
+  }, [snapshot, now]);
+  useEffect(() => {
+    const next = Math.min(
+      ...Object.values(data?.games || {})
+        .filter((g) => g.eligible)
+        .map((g) => Date.parse(g.start)),
+    );
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(2147483647, Math.max(0, next - Date.now()) + 100),
+    );
+    return () => clearTimeout(timer);
+  }, [data]);
+  return { data, busy, error, load };
+}
+
+const pinKey = "nhl.props.players";
+function readPins(): number[] {
+  try {
+    const ids = JSON.parse(localStorage.getItem(pinKey) || "[]");
+    return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
+  } catch {
+    return [];
+  }
+}
+export function Props() {
+  const [params] = useSearchParams();
+  const date = params.get("date") || todayEt();
+  return <Board key={date} date={date} />;
+}
+function Board({ date }: { date: string }) {
+  const { data, busy, error, load } = useBoard(date);
+  const [market, setMarket] = useState<Market>("shots");
+  const [side, setSide] = useState<Side>("over");
+  const [book, setBook] = useState("");
+  const [game, setGame] = useState("");
+  const [search, setSearch] = useState("");
+  const [line, setLine] = useState("main");
+  const [position, setPosition] = useState("");
+  const [rate, setRate] = useState("");
+  const [price, setPrice] = useState("");
+  const [scope, setScope] = useState("");
+  const [sort, setSort] = useState<Sort>("last10");
+  const [asc, setAsc] = useState(false);
+  const [expanded, setExpanded] = useState("");
+  const [pins, setPins] = useState(readPins);
+  const [saved, setSaved] = useState(false);
+  const [moreFilters, setMoreFilters] = useState(false);
+  function reset() {
+    setSearch("");
+    setBook("");
+    setGame("");
+    setLine("main");
+    setPosition("");
+    setRate("");
+    setPrice("");
+    setScope("");
+    setSaved(false);
+    setExpanded("");
+    setSort("last10");
+    setAsc(false);
+  }
+  function pin(id: number) {
+    const next = pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id];
+    setPins(next);
+    try {
+      localStorage.setItem(pinKey, JSON.stringify(next));
+    } catch {
+      /* Session only */
+    }
+  }
+  function order(key: Sort) {
+    setSort(key);
+    setAsc(sort === key ? !asc : ["player", "game", "point", "defense"].includes(key));
+  }
+  const all = useMemo(() => (data ? buildRows(data, market, side, book) : []), [data, market, side, book]);
+  const games = Object.values(data?.games || {});
+  const selected = games.filter((g) => !game || String(g.game_id) === game);
+  const eligible = selected.filter((g) => g.eligible).length;
+  const toUpdate = selected.flatMap((g) => g.ids).filter((pid) => data?.players[pid].needs_log).length;
+  const thresholds = [...new Set(all.map((r) => r.point))].sort((a, b) => a - b);
+  const query = normalized(search.trim());
+  const filtered = all
+    .filter(
+      (r) =>
+        (!game || String(r.game.game_id) === game) &&
+        (line === "main" ? r.main : line === "all" || r.point === Number(line)) &&
+        (!saved || pins.includes(r.player.id)) &&
+        (!position || r.player.position === position) &&
+        (!scope ||
+          (scope === "upcoming"
+            ? r.game.eligible
+            : scope === "locked"
+              ? !r.game.eligible
+              : !!r.change || (r.main && r.point !== r.firstPoint))) &&
+        (!rate || (r.last10.rate ?? -1) >= Number(rate)) &&
+        (!price || r.quote.price >= Number(price)) &&
+        (!query || normalized([r.player.name, r.player.team, r.opponent].join(" ")).includes(query)),
+    )
+    .sort((a, b) => compare(a, b, sort, asc));
+  const [limit, setLimit] = useState(60);
+  useEffect(
+    () => setLimit(60),
+    [market, side, book, line, game, search, position, rate, price, scope, saved, sort, asc],
+  );
+  const latest = selected
+    .map((g) => g.retrieved_at)
+    .filter((s): s is string => !!s)
+    .sort()
+    .at(-1);
+  const status = error || selected.find((g) => g.error)?.error;
+  const credits = eligible * (data?.max_credits_per_game || 0);
+  return (
+    <div className="pb">
+      <header className="pb-head">
+        <div>
+          <h1>Player props</h1>
+          <p>
+            {data ? (
+              <>
+                {selected.filter((g) => g.ids.length).length} of {selected.length} games priced
+                {latest && (
+                  <>
+                    {" "}
+                    · Saved <span className="pb-stamp">{formatTimestamp(latest)}</span>
+                  </>
+                )}
+                {selected.some((g) => g.eligible && g.status === "stale" && !g.error) && (
+                  <span className="warning"> · Odds over 1h old</span>
+                )}
+              </>
+            ) : (
+              "Odds, movement and hit rates"
+            )}
+          </p>
+        </div>
+        <div className="pb-actions">
+          <RefreshButton
+            label="Read cache"
+            description="Reload saved odds and stats without spending odds credits"
+            busy={busy === "read"}
+            disabled={!!busy}
+            onClick={() => void load()}
+          />
+          {!!toUpdate && (
+            <RefreshButton
+              label={`NHL logs (${toUpdate})`}
+              description="Update only missing or expired NHL logs for priced players in the selected games. No odds credits."
+              busy={busy === "logs"}
+              disabled={!!busy}
+              onClick={() => void load("logs", game)}
+            />
+          )}
+          {data?.manual_refresh_enabled && data.configured && !!credits && (
+            <RefreshButton
+              label={`Refresh ${game ? "game" : "slate"} odds · ≤${credits} credits`}
+              description={`Request new prices for ${eligible} eligible games. Uses odds API credits.`}
+              busy={busy === "odds"}
+              disabled={!!busy}
+              onClick={() => void load("odds", game)}
+            />
+          )}
+        </div>
+      </header>
+      {status && (
+        <p className="warning" role="alert">
+          {status}
+        </p>
+      )}
+      {data && !data.configured && <p>Odds updates are unconfigured. Any saved prices remain available.</p>}
+      <div className="pb-tools">
+        <div className="pb-markets">
+          <div className="pb-segment">
+            {(Object.keys(markets) as Market[]).map((m) => (
+              <button
+                key={m}
+                aria-pressed={market === m}
+                onClick={() => {
+                  setMarket(m);
+                  setLine("main");
+                  setExpanded("");
+                }}
+              >
+                {markets[m]}
+              </button>
+            ))}
+          </div>
+          <div className="pb-segment">
+            {(["over", "under"] as const).map((s) => (
+              <button
+                key={s}
+                aria-pressed={side === s}
+                onClick={() => {
+                  setSide(s);
+                  setLine("main");
+                }}
+              >
+                {s === "over" ? "Over" : "Under"}
+              </button>
+            ))}
+          </div>
+          <button className="pb-saved" aria-pressed={saved} onClick={() => setSaved(!saved)}>
+            <Star size={13} fill={saved ? "currentColor" : "none"} /> Saved {pins.length || ""}
+          </button>
+          <button className="pb-reset" onClick={reset}>
+            Reset filters
+          </button>
+        </div>
+        <div className={"pb-filters" + (moreFilters ? " expanded" : "")}>
+          <label>
+            <Search size={14} />
+            <input
+              aria-label="Search player, team or opponent"
+              placeholder="Player, team or opponent"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <select aria-label="Game" value={game} onChange={(e) => setGame(e.target.value)}>
+            <option value="">All games</option>
+            {games.map((g) => (
+              <option key={g.game_id} value={g.game_id}>
+                {g.away} @ {g.home} · {gameLabel(g)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Sportsbook"
+            value={book}
+            onChange={(e) => {
+              setBook(e.target.value);
+              setLine("main");
+            }}
+          >
+            <option value="">Best odds</option>
+            {Object.entries(data?.books || {})
+              .sort((a, b) => a[1].localeCompare(b[1]))
+              .map(([id, title]) => (
+                <option key={id} value={id}>
+                  {title}
+                </option>
+              ))}
+          </select>
+          <select aria-label="Line" value={line} onChange={(e) => setLine(e.target.value)}>
+            <option value="main">Main lines</option>
+            <option value="all">All lines</option>
+            {thresholds.map((n) => (
+              <option key={n} value={n}>
+                {side} {n}
+              </option>
+            ))}
+          </select>
+          <button
+            className="pb-more-filters"
+            aria-expanded={moreFilters}
+            onClick={() => setMoreFilters(!moreFilters)}
+          >
+            {moreFilters ? "Fewer filters" : "More filters"}
+            {[rate, price, position, scope].some(Boolean)
+              ? " · " + [rate, price, position, scope].filter(Boolean).length
+              : ""}{" "}
+            <ChevronDown size={12} />
+          </button>
+          <select aria-label="Position" value={position} onChange={(e) => setPosition(e.target.value)}>
+            <option value="">All positions</option>
+            {["C", "L", "R", "D"].map((pos) => (
+              <option key={pos}>{pos}</option>
+            ))}
+          </select>
+          <select aria-label="Minimum L10 hit rate" value={rate} onChange={(e) => setRate(e.target.value)}>
+            <option value="">L10 hit rate</option>
+            {[50, 60, 70, 80, 90, 100].map((n) => (
+              <option key={n} value={n}>
+                L10 ≥ {n}%
+              </option>
+            ))}
+          </select>
+          <select aria-label="Minimum odds" value={price} onChange={(e) => setPrice(e.target.value)}>
+            <option value="">Any odds</option>
+            {[-250, -200, -150, -125, 100, 125, 150, 200, 300].map((n) => (
+              <option key={n} value={n}>
+                ≥ {american(n)}
+              </option>
+            ))}
+          </select>
+          <select aria-label="Status" value={scope} onChange={(e) => setScope(e.target.value)}>
+            <option value="">All statuses</option>
+            <option value="upcoming">Pregame</option>
+            <option value="locked">Locked</option>
+            <option value="moved">Movers</option>
+          </select>
+        </div>
+      </div>
+      <div className="pb-summary">
+        <span aria-live="polite">
+          {busy ? "Loading…" : filtered.length + " props"} · {side} {markets[market].toLowerCase()}
+        </span>
+        <details>
+          <summary>How to read this board</summary>
+          <p>
+            Hit rates count regular-season appearances before {data?.cutoff || date}. Pushes and missing
+            values are excluded. Small samples keep their actual size. These are historical results, not
+            forecasts.
+          </p>
+          <p>
+            Best odds favor quotes fresh at capture, then the highest payout after configured fees. Implied
+            uses the displayed American price. No-vig is the median across books after removing the margin
+            from each matching pair.
+          </p>
+          <p>
+            Move shows the change in implied probability in percentage points since the first saved price for
+            this side and line. Best odds can switch books. Choose a sportsbook to isolate it. A lock marks a
+            saved price after puck drop.
+          </p>
+          <p>
+            Main lines favor standard markets and the most widely offered standard shot line. Opponent rank 1
+            allows the most shots per game for shots, or goals per game for all scoring markets. Expand a
+            player for more detail.
+          </p>
+        </details>
+      </div>
+      <div className="pb-mobile-sort">
+        <select aria-label="Sort props" value={sort} onChange={(e) => order(e.target.value as Sort)}>
+          {Object.entries(columns).map(([id, label]) => (
+            <option key={id} value={id}>
+              Sort by {label}
+            </option>
+          ))}
+        </select>
+        <button aria-label="Reverse order" onClick={() => setAsc(!asc)}>
+          {asc ? <ArrowUp size={14} /> : <ArrowDown size={14} />}
+        </button>
+      </div>
+      {!!filtered.length && (
+        <table className="pb-table">
+          <thead>
+            <tr>
+              {(Object.keys(columns) as Sort[]).map((key) => (
+                <th
+                  key={key}
+                  aria-sort={sort === key ? (asc ? "ascending" : "descending") : undefined}
+                  className={key === side ? "pb-selected" : ""}
+                >
+                  <button onClick={() => order(key)}>
+                    {columns[key]}
+                    {sort === key && (asc ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.slice(0, limit).map((row) => {
+              const open = expanded === row.id;
+              const pinned = pins.includes(row.player.id);
+              const move = row.main && row.firstPoint !== row.point;
+              const toggle = () => setExpanded(open ? "" : row.id);
+              return (
+                <Fragment key={row.id}>
+                  <tr
+                    className={"pb-row" + (open ? " is-open" : "") + (row.game.eligible ? "" : " locked")}
+                    onClick={toggle}
+                  >
+                    <td className="pb-name">
+                      <div>
+                        <button
+                          aria-label={"Save " + row.player.name}
+                          aria-pressed={pinned}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            pin(row.player.id);
+                          }}
+                        >
+                          <Star size={14} fill={pinned ? "currentColor" : "none"} />
+                        </button>
+                        <button
+                          aria-expanded={open}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggle();
+                          }}
+                        >
+                          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                          <span>
+                            {row.player.name}
+                            <small>
+                              {row.player.team} · {row.player.position || "–"}
+                              {row.player.needs_log && " · Check log"}
+                            </small>
+                          </span>
+                        </button>
+                      </div>
+                    </td>
+                    <td className="pb-game" title={"Odds saved " + formatTimestamp(row.game.retrieved_at)}>
+                      {row.home ? "vs" : "@"} {row.opponent}
+                      <small>{gameLabel(row.game)}</small>
+                    </td>
+                    <td className="pb-line" data-label="Line">
+                      <strong>{row.point}</strong>
+                      {move && <small>from {row.firstPoint}</small>}
+                    </td>
+                    {(["over", "under"] as const).map((s) => (
+                      <td
+                        data-label={columns[s]}
+                        className={"pb-price " + (s === side ? "pb-selected" : "")}
+                        key={s}
+                      >
+                        <Price quote={row[s]} />
+                      </td>
+                    ))}
+                    <td data-label="Implied">{pct(row.implied)}</td>
+                    <td data-label="No-vig" title={row.fair.n + " paired books"}>
+                      {pct(row.fair.value)}
+                    </td>
+                    <td
+                      data-label="Move"
+                      className="pb-move"
+                      title={
+                        row.observations.length > 1
+                          ? row.observations
+                              .map((o) => stamp(o.at) + " · " + o.quote.book + " " + american(o.quote.price))
+                              .join("\n")
+                          : "One observation saved"
+                      }
+                    >
+                      {row.change == null ? (
+                        "—"
+                      ) : (
+                        <span className={row.change > 0 ? "up" : row.change < 0 ? "down" : ""}>
+                          {shift(row.change)}
+                          <Trend row={row} compact />
+                        </span>
+                      )}
+                    </td>
+                    {(["last5", "last10", "season"] as const).map((k) => (
+                      <td data-label={columns[k]} key={k}>
+                        <Hits hit={row[k]} />
+                      </td>
+                    ))}
+                    <td
+                      data-label="Opp. rank"
+                      title={
+                        market === "shots"
+                          ? "Shots allowed per game, most first"
+                          : "Goals allowed per game, most first"
+                      }
+                    >
+                      {row.defense?.rank ? "#" + row.defense.rank : "—"}
+                      <small>{market === "shots" ? "SA/G" : "GA/G"}</small>
+                    </td>
+                  </tr>
+                  {open && (
+                    <tr className="pb-open">
+                      <td colSpan={12}>
+                        <Detail row={row} date={date} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {!busy && !filtered.length && !error && (
+        <div className="pb-empty">
+          <h2>
+            {!games.length
+              ? "No games scheduled"
+              : !selected.some((g) => g.ids.length)
+                ? "No saved odds for these games"
+                : "No props match these filters"}
+          </h2>
+          <p>
+            {!games.length
+              ? "Select another date above."
+              : !selected.some((g) => g.ids.length)
+                ? credits && data?.manual_refresh_enabled && data.configured
+                  ? "Select a game to limit the cost, then refresh odds."
+                  : "Prices appear when a pregame snapshot is available."
+                : "Try another market or reset the filters."}
+          </p>
+        </div>
+      )}
+      {filtered.length > limit && (
+        <button className="pb-more" onClick={() => setLimit(limit + 60)}>
+          Show more · {filtered.length - limit} remaining
+        </button>
+      )}
+    </div>
+  );
+}

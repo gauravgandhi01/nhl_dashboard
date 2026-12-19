@@ -1,11 +1,11 @@
 """Shared event/player-ID prop cache with scheduled, deduplicated refreshes."""
 import asyncio
-import json
 import logging
 import math
 import time
 from datetime import datetime, timezone
 
+from . import prop_history
 from .first_period_odds import event_game, SOURCE
 from .odds_client import OddsError, odds_client, odds_configured
 from .odds_fees import effective_american
@@ -96,17 +96,21 @@ class PlayerProps:
         self.lock = asyncio.Lock()
         self.p.store.db.execute('''CREATE TABLE IF NOT EXISTS player_prop_odds (
             game_id INTEGER PRIMARY KEY, version TEXT, body TEXT, fetched REAL, attempted REAL, error TEXT)''')
+        prop_history.initialize(self.p.store.db)
         self.p.store.db.commit()
 
     def cached(self, game):
         row = self.p.store.db.execute('SELECT body,fetched,attempted,error FROM player_prop_odds WHERE game_id=? AND version=?',
                                       (game['id'], VERSION)).fetchone()
-        body = json.loads(row[0]) if row and row[0] else {'players': {}, 'unmatched_names': []}
+        body = prop_history.decode_snapshot(row[0]) if row and row[0] else {'players': {}, 'unmatched_names': []}
         # Keep useful cached markets while suppressing retired first-scorer quotes.
         for player in body.get('players', {}).values():
             player.get('markets', {}).pop('first_goal', None)
         stale = bool(row and row[0] and (row[3] or time.time() - row[1] >= 3600))
         return {**body, 'game_id': game['id'], 'eligible': eligible(game),
+                'state': game.get('gameState'), 'start': game.get('startTimeUTC'),
+                'away': game.get('awayTeam', {}).get('abbrev'), 'home': game.get('homeTeam', {}).get('abbrev'),
+                'away_id': game.get('awayTeam', {}).get('id'), 'home_id': game.get('homeTeam', {}).get('id'),
                 **({'players': {}} if game.get('gameScheduleState') in ['PPD', 'CNCL'] else {}),
                 'status': ('stale' if stale else 'available') if row and row[0] else 'unavailable' if row and row[3] else 'not_loaded',
                 'retrieved_at': datetime.fromtimestamp(row[1], timezone.utc).isoformat() if row and row[1] else None,
@@ -151,9 +155,10 @@ class PlayerProps:
                       'usage': dict(self.client.usage)}
             if not result['players'] and self.cached(game)['players']:
                 raise PropUnavailable('No player prices returned. Keeping the last pregame snapshot.')
-            self.p.store.db.execute('INSERT OR REPLACE INTO player_prop_odds VALUES(?,?,?,?,?,NULL)',
-                (game['id'], VERSION, json.dumps(result), now, now))
-            self.p.store.db.commit()
+            with self.p.store.db as db:
+                prop_history.archive_previous(db, game['id'], VERSION)
+                db.execute('INSERT OR REPLACE INTO player_prop_odds VALUES(?,?,?,?,?,NULL)',
+                           (game['id'], VERSION, prop_history.encode_snapshot(result), now, now))
         except (PropUnavailable, OddsError) as exc:
             self.failure(game, str(exc))
         except (ValueError, KeyError, TypeError, AttributeError):

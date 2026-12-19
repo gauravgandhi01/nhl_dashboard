@@ -35,6 +35,7 @@ import type {
 import "./style.css";
 import { RefreshButton } from "./RefreshButton";
 import { Players } from "./Players";
+import { Props } from "./Props";
 import { Goalies } from "./Goalies";
 import { FirstPeriod } from "./FirstPeriod";
 import { Streaks } from "./Streaks";
@@ -164,6 +165,10 @@ function IconButton({
 }
 
 function TopbarDateControls() {
+  const propsPage = useLocation().pathname === "/props";
+  const now = today();
+  const seasonStart = Number(now.slice(0, 4)) - Number(now.slice(5, 7) < "07");
+  const minimum = propsPage ? seasonStart + "-07-01" : now;
   const [params, setParams] = useSearchParams();
   const date = /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "")
     ? params.get("date")!
@@ -178,7 +183,7 @@ function TopbarDateControls() {
     <div className="date-controls compact-date-controls topbar-date-controls">
       <IconButton
         label="Previous day"
-        disabled={date <= today()}
+        disabled={date <= minimum}
         onClick={() => changeDate(shift(date, -1))}
       >
         <ChevronLeft size={15} />
@@ -189,7 +194,7 @@ function TopbarDateControls() {
         <input
           type="date"
           aria-label="Game date"
-          min={today()}
+          min={minimum}
           value={date}
           onClick={(event) => event.currentTarget.showPicker?.()}
           onChange={(e) => changeDate(e.target.value)}
@@ -1545,6 +1550,12 @@ function DashboardNav() {
         Players
       </Link>
       <Link
+        to={`/props?date=${date}`}
+        aria-current={location.pathname === "/props" ? "page" : undefined}
+      >
+        Props
+      </Link>
+      <Link
         to={`/goalies?date=${date}`}
         aria-current={location.pathname === "/goalies" ? "page" : undefined}
       >
@@ -1601,6 +1612,7 @@ function App() {
       <main>
         <Routes>
           <Route path="/" element={<Slate />} />
+          <Route path="/props" element={<Props />} />
           <Route path="/players" element={<Players />} />
           <Route path="/goalies" element={<Goalies />} />
           <Route path="/streaks" element={<Streaks />} />

@@ -103,7 +103,8 @@ def skater_appearances(logs, cutoff, season=None):
 def appearance_series(rows):
     series = {key: [number(row.get(key)) for row in rows] for key in ('goals', 'assists', 'points', 'shots')}
     series['opponents'] = [row.get('opponentAbbrev') or None for row in rows]
-    series['home'] = [True if row.get('homeRoad') == 'H' else False if row.get('homeRoad') == 'R' else None for row in rows]
+    venue = {'H': True, 'R': False}
+    series['home'] = [venue.get(row.get('homeRoadFlag') or row.get('homeRoad')) for row in rows]
     return series
 
 

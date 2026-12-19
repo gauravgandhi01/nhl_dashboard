@@ -8,7 +8,8 @@ import pytest
 from backend.cache import Feed, Store
 import backend.odds_client as odds_client_module
 from backend.player_identity import resolve_player
-from backend.player_props import BOOKS, MARKETS, PlayerProps, normalize_props
+from backend.player_props import BOOKS, MARKETS, VERSION, PlayerProps, normalize_props
+from backend.prop_history import history
 
 
 def test_player_identity_requires_unique_game_roster_member():
@@ -93,7 +94,7 @@ def test_explicit_fetch_cache_rosters_identity_and_provider_failures(tmp_path, m
             assert request.url.params['markets'].split(',') == list(MARKETS)
             payload = {**e, 'home_team': 'Boston Bruins'} if mode == 'mismatch' else e
             if mode == 'empty': payload = {**e, 'bookmakers': []}
-            return httpx.Response(200, json=payload, headers={'x-requests-remaining': '100'})
+            return httpx.Response(200, json=payload, headers={'x-requests-remaining': '10000', 'x-requests-used': '9'})
         await store.client.aclose(); store.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
         service = PlayerProps(p)
         initial = await service.view('2026-09-29')
@@ -101,11 +102,19 @@ def test_explicit_fetch_cache_rosters_identity_and_provider_failures(tmp_path, m
         if mode == 'success':
             assert set(a['games']['2026020001']['players']) == {'13'}
             assert len(calls) == 2
+            assert history(store.db, game['id'], VERSION) == []
+            e['bookmakers'][0]['markets'][0]['outcomes'][0]['price'] = -135
+            await service.refresh_game(game, [e])
+            original = service.cached(game)
+            assert original['players']['13']['markets']['points'][0]['quotes'][0]['price'] == -135
+            saved = history(store.db, game['id'], VERSION)
+            assert len(saved) == 1
+            assert ['fanduel', 'over', -120] in [q[:3] for q in saved[0]['prices']['13']['points'][0][2]]
             # A later empty market cannot erase the last available pregame prices.
-            original = a['games']['2026020001']
             e['bookmakers'] = []
             await service.refresh_game(game, [e])
             latest = service.cached(game)
+            assert history(store.db, game['id'], VERSION) == saved
             assert latest['status'] == 'stale' and latest['players'] == original['players']
             assert latest['retrieved_at'] == original['retrieved_at']
             count = len(calls)
@@ -136,7 +145,6 @@ def test_explicit_fetch_cache_rosters_identity_and_provider_failures(tmp_path, m
 
 
 def test_retired_first_scorer_is_neither_requested_nor_exposed_from_old_cache(tmp_path):
-    from backend.player_props import VERSION
     assert 'player_goal_scorer_first' not in MARKETS and len(MARKETS) == 9
     async def run():
         store = Store(tmp_path / 'props.sqlite3')

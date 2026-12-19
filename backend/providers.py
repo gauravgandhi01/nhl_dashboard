@@ -11,6 +11,7 @@ import zipfile
 from datetime import datetime, timezone
 from urllib.robotparser import RobotFileParser
 
+import httpx
 from bs4 import BeautifulSoup
 
 from .cache import Feed, Store
@@ -235,7 +236,7 @@ class Providers:
                                           store_body=store_body, failure_ttl=ttl)
         return await self.store.fetch(f'{WEB}/{path}', 'NHL', ttl, object_json, store_body=store_body)
 
-    async def stats(self, report, season, *, is_game=True):
+    async def stats(self, report, season, *, is_game=True, cache_only=False):
         # NHL Stats requires ordered season bounds and compact sort JSON.
         sort = [{'property': 'gameId', 'direction': 'DESC'}] if is_game else []
         sort.append({'property': 'teamId' if report.startswith('team/') else 'playerId', 'direction': 'ASC'})
@@ -244,7 +245,11 @@ class Providers:
                   'cayenneExp': f'gameTypeId=2 and seasonId<={season} and seasonId>={season}'}
         rows, metas = [], []
         while True:
-            feed = await self.store.fetch(f'{STATS}/{report}', 'NHL Stats', 21600, stats_json, params)
+            if cache_only:
+                url = str(httpx.URL(f'{STATS}/{report}', params=params))
+                feed = await self.store.last_good(url, 'NHL Stats', stats_json, 'Stats not cached')
+            else:
+                feed = await self.store.fetch(f'{STATS}/{report}', 'NHL Stats', 21600, stats_json, params)
             metas.append(feed)
             data = feed.data
             if data is None or not isinstance(data.get('data'), list):

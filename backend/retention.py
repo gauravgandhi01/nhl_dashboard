@@ -42,6 +42,9 @@ def compact(store, *, vacuum=False, keep_cutoff=None):
             (today, keep_cutoff) if keep_cutoff else (today,)),
         'moneyline_odds': _delete_where(store, 'moneyline_odds', 'date < ?', (season_start,)),
         'first_period_odds': _delete_where(store, 'first_period_odds', 'date < ?', (season_start,)),
+        'player_prop_history': _delete_where(
+            store, 'player_prop_history', 'game_id < ? OR game_id >= ?',
+            (season // 10000 * 1000000, (season // 10000 + 1) * 1000000)),
         'player_prop_odds': _delete_where(
             store, 'player_prop_odds', 'game_id < ? OR game_id >= ?',
             (season // 10000 * 1000000, (season // 10000 + 1) * 1000000)),
