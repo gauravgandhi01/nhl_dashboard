@@ -165,8 +165,15 @@ frequency hide when a ranking panel is narrower than 560px. Only Season (default
 Last 5 and Last 10 are supported.
 The statistical baseline is completed regular-season games before the selected
 date, capped before today for future slates, within that slate’s season only.
-Teams and goalies with no appearances retain empty samples. The separate league-trends
-report, projection model, custom matchups and live tracking are not migrated.
+Teams and goalies with no appearances retain empty samples. The separate legacy league-trends
+report, custom matchups and live tracking are not migrated.
+
+First Period now includes an experimental season-only goal model, a walk-forward
+comparison with the league average and interactive goalie scenarios. Open the
+matchup to see the goal distribution and model-implied fair prices at 1.5.
+The [model notes and backtest](docs/first-period-model.md) cover the assumptions,
+limitations and offline replay command. The model uses existing local records and
+adds no API requests.
 
 NHL `team/goalsbyperiod` supplies team counts; inconsistent/missing paired rows are
 excluded rather than zero-filled. Goalie first-period stats are independently
