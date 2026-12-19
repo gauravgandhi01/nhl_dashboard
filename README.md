@@ -331,6 +331,40 @@ include `fanduel`, `draftkings`, `betmgm`, `espnbet`, `fanatics`, `ballybet`,
 See [the odds coverage report](docs/odds-markets.md) for the live probe, actual
 player-prop coverage, quota costs, and identity caveats.
 
+## Props research
+
+Open **Props** at `/props?date=YYYY-MM-DD` to compare shots, points, goals and assists.
+Choose Over or Under to set the side used for hit rates and probabilities. Expand a row
+for individual books, saved prices and the skater’s last ten appearances. Stars save
+only NHL player IDs in this browser. The date picker also supports earlier slates
+in the current season.
+
+- L5, L10 and season use regular-season appearances strictly before the selected
+  date or today, whichever is earlier. Rates exclude pushes and missing values.
+  The denominator shows the actual sample. Opponent rank 1 means the most shots
+  allowed per game for shots, or the most goals allowed per game for scoring markets.
+  Ranks are absent when the shared team game summaries are unavailable.
+- Price selection favors quotes fresh at capture and then payout after configured fees.
+  Implied probability uses the listed price. No-vig takes the median after normalizing
+  each book’s matching two-sided market, with one pair per book. Historical rates
+  describe observed results and do not predict outcomes.
+- Movement compares the first retained and latest implied probabilities for the
+  same player, game, threshold and side. Best prices can change books. Select a
+  book to follow it alone. A change to the main threshold appears separately.
+  Prices overwritten before history tracking began cannot be recovered.
+- `GET /api/props` reuses the NHL schedule and reads the shared odds, rosters,
+  player logs and team data from SQLite. Filtering, sorting and expanding rows
+  are local. The optional NHL logs button calls `POST /api/props/stats` for
+  priced skaters, honoring the six-hour cache. Select one game to limit either
+  stats or odds updates. Only the explicit odds button requests paid prices
+  from this page, using the existing manual refresh policy.
+- Successful odds refreshes archive the previous prices in the same transaction.
+  Each game keeps the earliest observation and up to eight more recent changes
+  plus the current snapshot. Identical consecutive archive entries are skipped.
+  SQLite stores compressed history and compresses new current snapshots, while
+  existing JSON snapshots remain readable. Season cleanup removes both tables’
+  older rows. No additional polling or scheduled work is required.
+
 ## Shared Player Props
 
 Player odds appear in expanded Players rows (assists, goals/anytime, points,
