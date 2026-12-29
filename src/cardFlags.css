@@ -1,37 +1,3 @@
-.signal-more {
-  color: #c5cad3;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.signal-more:hover { background: #353942; }
-/* Keep the gap inside the hover target so the list can be reached and scrolled. */
-.flag-preview {
-  position: fixed;
-  z-index: 35;
-  display: flex;
-  width: min(390px, calc(100vw - 24px));
-  padding-top: 6px;
-}
-.flag-preview.above { padding: 0 0 6px; }
-.flag-preview-panel {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  border: 1px solid #484d55;
-  border-radius: 7px;
-  background: #212328;
-  box-shadow: 0 8px 26px #0007;
-  color: #e8ebef;
-  font-size: 12px;
-}
-.flag-preview-panel header {
-  padding: 10px 12px;
-  font-weight: 550;
-  border-bottom: 1px solid #393d44;
-}
-.flag-preview-panel .flag-list { padding: 2px 12px; }
-.flag-preview-panel .flag-list > div { padding: 8px 0; gap: 10px; }
-.flag-preview-panel .flag-list p { margin: 2px 0 0; color: #b8c0cb; font-size: 11px; line-height: 1.45; }
 .game-time { container-type: inline-size; }
 @container (max-width: 300px) {
   .status.live + .card-signals + .card-arrow { display: none; }
@@ -102,7 +68,7 @@ body:has(.flag-dialog[open]) { overflow: hidden; }
 .flag-dialog footer button:first-child { margin-right: auto; background: transparent; color: #b3bdc9; padding-inline: 0; }
 .flag-dialog footer button[type=submit] { color: #112620; background: var(--green); font-weight: 600; }
 .flag-dialog button:hover { filter: brightness(1.18); }
-.flag-options, .flag-list { padding: 14px 18px; overflow-y: auto; overscroll-behavior: contain; }
+.flag-options { padding: 14px 18px; overflow-y: auto; overscroll-behavior: contain; }
 .flag-dialog p { margin: 0; color: #adb5be; line-height: 1.5; font-size: 11px; }
 .flag-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 18px; }
 .flag-columns section { min-width: 0; }
@@ -127,13 +93,6 @@ body:has(.flag-dialog[open]) { overflow: hidden; }
 .flag-rule fieldset { border: none; margin: 6px 0 0 22px; padding: 0; min-width: 0; }
 .flag-rule fieldset:disabled { opacity: .48; }
 .flag-rule fieldset p { margin-top: 6px; }
-.flag-dialog.compact { width: min(420px, calc(100vw - 24px)); }
-.flag-list { padding-block: 4px; }
-.flag-list > div { padding: 12px 0; display: grid; grid-template-columns: 44px 1fr; gap: 12px; }
-.flag-list > div + div { border-top: 1px solid var(--border); }
-.flag-list .signal-icon { cursor: default; justify-content: center; }
-.flag-list strong { font-weight: 550; }
-.flag-list p { margin-top: 4px; }
 @media (max-width: 640px) {
   .flag-columns { grid-template-columns: 1fr; gap: 18px; }
   .flag-dialog header, .flag-dialog footer, .flag-options { padding-inline: 14px; }

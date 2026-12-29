@@ -51,6 +51,17 @@ test("matchup flag icons are visible together and reveal their own reasons", asy
     await expect(backToBack.locator("svg")).toBeVisible();
     await expect(goalie.locator("svg")).toBeVisible();
     await expect(streak.locator("svg")).toBeVisible();
+    const card = page.locator(".game-card").first();
+    await expect(card.locator(".game-time .status, .game-time .card-arrow")).toHaveCount(0);
+    await expect(flags.locator(".signal-icon")).toHaveText(["", "", ""]);
+    await expect(flags.locator(".away-flags .signal-icon")).toHaveCount(2);
+    await expect(flags.locator(".home-flags .signal-icon")).toHaveCount(1);
+    for (const side of ["away", "home"]) {
+      const group = (await flags.locator(`.${side}-flags`).boundingBox())!;
+      const logo = (await card.locator(`.card-${side} .logo`).boundingBox())!;
+      expect(group.y + group.height).toBeLessThanOrEqual(logo.y);
+      expect(Math.abs(group.x + group.width / 2 - logo.x - logo.width / 2)).toBeLessThan(1);
+    }
     await expect(flags.getByRole("tooltip")).toHaveCount(0);
     const offsets = await page.locator(".game-card").evaluateAll(cards =>
       cards.map(card => card.querySelector(".card-metric")!.getBoundingClientRect().top - card.getBoundingClientRect().top),

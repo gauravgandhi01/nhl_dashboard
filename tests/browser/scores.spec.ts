@@ -51,9 +51,11 @@ test("home scores update in place, keep the last score on failure, and stop when
   await page.goto("/?date=" + date);
   const card = page.locator(".game-card");
   await expect(card).toBeVisible();
+  await expect(card.locator(".puck-drop")).toHaveText("1:00 PM ET");
   await expect(card.locator(".score-line")).toHaveCount(0);
   await page.clock.fastForward(61000);
   await expect(card.locator(".status")).toContainText("Live · P1 · 19:30");
+  await expect(card.locator(".puck-drop")).toHaveCount(0);
   await expect(card.locator(".goal-list")).toHaveText("No goals yet");
   const pregame = card.getByRole("group", { name: "Pregame odds" });
   await expect(pregame.locator(".team-moneyline > span")).toHaveText(["+135", "-145"]);
@@ -62,6 +64,8 @@ test("home scores update in place, keep the last score on failure, and stop when
   await expect(pregame.locator("small")).toHaveCount(0);
   await page.clock.fastForward(21000);
   await expect(card.locator(".score-line b")).toHaveText(["1", "0"]);
+  await expect(card.locator(".score-line")).toHaveText("1–0");
+  await expect(card.locator(".game-time .status")).toHaveCount(0);
   await expect(card.locator(".status")).toHaveText("Live · P1 · Intermission");
   await expect(card.locator(".goal-list")).toContainText("A. Forward (B. Center, C. Defense)");
   await page.clock.fastForward(21000);

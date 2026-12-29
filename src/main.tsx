@@ -44,17 +44,11 @@ import { ClosingLines, type ClosingLinesData } from "./ClosingLines";
 import { OddsAdmin } from "./OddsAdmin";
 import { usePlayerProps, PropsControls, PropsRefreshButton, CompactProps, type PropsState } from "./PlayerProps";
 import { useMoneylines, moneylineMove, MoneylineControls, TeamMoneyline, PinnacleOpener, GameTotal, PregameOdds } from "./Moneylines";
-import { et, todayEt, formatDate, formatTimestamp } from "./dates";
+import { todayEt, formatDate, formatGameTime, formatTimestamp } from "./dates";
 import { GoalList, Scoreboard, ScoreLine, ScoreStatus, isFinal, isLive, useScores } from "./SlateScores";
 import { TeamLogo } from "./TeamLogo";
 
 const today = todayEt;
-const time = (value: string) =>
-  new Date(value).toLocaleTimeString("en-US", {
-    timeZone: et,
-    hour: "numeric",
-    minute: "2-digit",
-  });
 const stamp = (value: string | null) => formatTimestamp(value, "Not available");
 const shift = (date: string, days: number) => {
   const d = new Date(date + "T12:00:00Z");
@@ -209,9 +203,11 @@ function GameStatus({ game }: { game: Game }) {
   if (game.schedule_state === "PPD")
     return <span className="status warning">Postponed</span>;
   if (isLive(game) || isFinal(game)) return <ScoreStatus game={game} />;
+  const start = formatGameTime(game.start);
+  if (!start) return <span className="status">TBD</span>;
   return (
     <span className="status">
-      {time(game.start)} <span className="muted">ET</span>
+      {start} <span className="muted">ET</span>
     </span>
   );
 }
@@ -390,18 +386,20 @@ function CardStats({
     <div className="card-stats">
       <div className="card-matchup">
         <div className="card-team card-away" role="group" aria-label={game.away.name} title={game.away.name}>
-          <TeamLogo team={game.away} />
+          <TeamLogo team={game.away} dark />
           <span className="card-record" title="Team record (W–L–OT) and points">{cardRecord(game.away.record)}</span>
         </div>
         <span className="card-center-market">
           {scored ? (
             <>
+              <ScoreStatus game={game} />
               <ScoreLine game={game} />
               {!live && <PregameOdds game={game} odds={odds} />}
             </>
           ) : (
             <>
               <span className="card-moneylines">
+                <PinnacleOpener game={game} odds={odds} />
                 <span className="card-ml-slot">
                   <TeamMoneyline game={game} odds={odds} side="away" />
                 </span>
@@ -415,11 +413,10 @@ function CardStats({
           )}
         </span>
         <div className="card-team card-home" role="group" aria-label={game.home.name} title={game.home.name}>
-          <TeamLogo team={game.home} />
+          <TeamLogo team={game.home} dark />
           <span className="card-record" title="Team record (W–L–OT) and points">{cardRecord(game.home.record)}</span>
         </div>
       </div>
-      <PinnacleOpener game={game} odds={odds} />
       {scored && <GoalList game={game} />}
       <CardMetric
         label="5v5 xG%"
@@ -662,9 +659,10 @@ function Slate() {
             <Link
               to={`/matchups/${g.id}?date=${date}`}
               className="game-card"
+              aria-label={`${g.away.name} at ${g.home.name}`}
               key={g.id}
             >
-              <CardHeader game={g} signals={matchupFlags(g, card(g), flags.settings, moneylineMove(g, odds))} />
+              <CardHeader alignToLogos game={g} signals={matchupFlags(g, card(g), flags.settings, moneylineMove(g, odds))} />
               <CardStats
                 game={g}
                 comparison={data?.comparisons?.[g.id]}

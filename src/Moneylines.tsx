@@ -285,13 +285,13 @@ export function PinnacleOpener({ game, odds }: {
   const verified = row.source === "open";
   const label = verified ? "Pinnacle · Open" : "Pinnacle · First seen";
   return (
-    <div className="sharp-moneylines" role="group" aria-label={label}
+    <span className="sharp-moneylines" role="group" aria-label={label}
       title={verified ? "First posted Pinnacle moneylines from PuckAPI"
         : "First saved Pinnacle moneylines. These may be later than market open."}>
-      <strong>{american(row.away)}</strong>
-      <span>{label}</span>
-      <strong>{american(row.home)}</strong>
-    </div>
+      <span>{american(row.away)}</span>
+      <span>open</span>
+      <span>{american(row.home)}</span>
+    </span>
   );
 }
 

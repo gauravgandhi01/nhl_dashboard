@@ -24,6 +24,7 @@ game keeps the empty state and, when known, a button to the next date that has
 one. `next_date` comes from the NHL schedule week, skipping postponed-only days
 and looking at most four weeks ahead. A failed schedule read leaves the button off.
 
+Upcoming cards show scheduled puck drop in Eastern time between the teams’ flags.
 The scoreboard above Upcoming shows compact live and final scores. Started
 shows live games, and Final shows completed games. Both list goals in scoring
 order with assists. Once the last upcoming game starts, the default tab is
@@ -128,11 +129,10 @@ Older results are dimmer. The rightmost result is the most recent.
 
 ### Matchup flags
 
-The main and First Period cards share compact headers. Hover, tap or focus a
-flag for the team and evidence. At most three badges appear. With more than
-three flags the first two stay visible. Hover over or focus **+N** to preview
-every flag and its details. Click, tap or press Enter to keep the list open.
-Moneyline movement and regression flags get priority.
+The main and First Period cards show every active flag. On the main slate,
+each team's flags sit above its logo and wrap within its half of the card.
+Hover, tap or focus a flag for the team and evidence. Moneyline movement
+and regression flags appear first.
 
 Open **Flags** on either slate to change thresholds and turn individual rules
 on or off. **Apply flags** saves these preferences in the current browser.
@@ -391,9 +391,9 @@ Opening the tab and filtering only read saved data.
 
 Matchup cards show the best available moneyline for each side across the
 configured books, with a code identifying the book beside each price.
-Before puck drop a separate row shows Pinnacle’s opening moneylines for both
-teams. **First seen** identifies the earliest saved Pinnacle pair when a
-verified opener is unavailable. The row is hidden if neither is available.
+Before puck drop the muted **open** row above the best prices shows Pinnacle’s
+verified openers or, if unavailable, the earliest saved Pinnacle pair.
+Hover over the row to check the source. The row is hidden if neither is available.
 The matchup detail retains the full movement comparison and timestamps.
 
 For a verified baseline, use **Pregame movement → Load game openers** on the

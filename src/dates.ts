@@ -1,5 +1,16 @@
 export const et = "America/New_York";
 
+const gameTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: et,
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+export const formatGameTime = (start: string) => {
+  const timestamp = Date.parse(start);
+  return Number.isFinite(timestamp) ? gameTime.format(timestamp) : null;
+};
+
 // Calendar dates must not shift when the viewer is in a different time zone.
 export const formatDate = (value: string) =>
   value.replace(/^\d{4}-(\d{2})-(\d{2})$/, "$1/$2");

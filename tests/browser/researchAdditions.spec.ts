@@ -356,14 +356,34 @@ test("slate keeps best sportsbook prices separate from sharp-book movement", asy
   const card = page.locator(".game-card");
   await expect(card).toBeVisible();
   await expect(card.locator(".team-moneyline")).toHaveCount(0);
+  const openers = card.locator(".card-moneylines .sharp-moneylines");
+  await expect(openers).toHaveCount(0);
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", {name:"Refresh moneylines + totals"}).click();
   await expect(card.locator(".team-moneyline")).toHaveText(["+155NV","-145FD"]);
   await expect(card.getByLabel("Game total 6", {exact:true})).toBeVisible();
-  await expect(card.locator(".sharp-moneylines strong")).toHaveText(["+130", "-150"]);
-  await expect(card.locator(".sharp-moneylines span")).toHaveText("Pinnacle · First seen");
-  await expect(card.locator(".sharp-moneylines")).not.toContainText(/→|Latest/);
-  await expect(card).not.toContainText(/median|AM ET|PM ET/i);
+  await expect(openers.locator("span")).toHaveText(["+130", "open", "-150"]);
+  await expect(openers).toHaveAttribute("title", /First saved Pinnacle/);
+  for (const width of [320, 375, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    const layout = await card.locator(".card-moneylines").evaluate(el => {
+      const positions = (selector: string) => Array.from(el.querySelectorAll(selector), item => {
+        const { x, width, top, bottom } = item.getBoundingClientRect();
+        return { center: x + width / 2, top, bottom, size: parseFloat(getComputedStyle(item).fontSize) };
+      });
+      return {
+        open: positions(".sharp-moneylines > span"),
+        current: positions(".team-moneyline, .eyebrow"),
+      };
+    });
+    for (const [i, opening] of layout.open.entries()) {
+      expect(opening.bottom).toBeLessThan(layout.current[i].top);
+      expect(Math.abs(opening.center - layout.current[i].center)).toBeLessThan(1);
+      if (i !== 1) expect(opening.size).toBeLessThan(layout.current[i].size);
+    }
+  }
+  await expect(card.locator(".puck-drop")).toHaveText("7:00 PM ET");
+  await expect(card.locator(".card-stats")).not.toContainText(/median|AM ET|PM ET/i);
   await expect(card.locator('[title*="Updated"],[title*="Retrieved"]')).toHaveCount(0);
   expect(calls).toEqual([]);
   await card.click();
@@ -426,6 +446,8 @@ test("moneyline flag identifies only the shortening side and updates with the be
   const refresh = page.getByRole("button", { name: "Refresh moneylines + totals" });
   await expect(card.getByRole("img", { name: "EDM · B2B" })).toBeVisible();
   await expect(flag).toHaveCount(1);
+  await expect(card.locator(".sharp-moneylines > span")).toHaveText(["+136", "open", "-151"]);
+  await expect(card.locator(".sharp-moneylines")).toHaveAttribute("title", /First posted Pinnacle/);
   await card.getByRole("img", { name: "WSH · Moneyline shortened" }).hover();
   await expect(flag.getByRole("tooltip")).toContainText("Pinnacle open -151 → best available -160 at Novig");
   await expect(flag.getByRole("tooltip")).toContainText("2.2 percentage points");

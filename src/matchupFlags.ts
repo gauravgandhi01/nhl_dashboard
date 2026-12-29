@@ -167,7 +167,7 @@ export function matchupFlags(
     }
     signals.push(...flags.map((flag) => ({ ...flag, team: game[side].abbrev })));
   }
-  // Keep the market flag and strongest regression candidates in view when space is tight.
+  // Show the market flag and strongest regression candidates first.
   const priority = (s: TeamSignal) =>
     s.id === "moneyline_move"
       ? 0

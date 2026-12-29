@@ -74,11 +74,15 @@ test("regression rules compare disjoint samples, require complete data and handl
   expect(flagSettings({ window: -2, shooting: 200 })).toEqual(flagSettings());
 });
 
-test("compact flags expand without navigation, save between slates and reset", async ({ page, request }) => {
+test("all flags remain visible, show individual details and respect settings across slates", async ({ page, request }) => {
   const fp = await (await request.get("/api/first-period?date=2026-09-26")).json();
   const side = { summary: {}, advanced: {}, form: [], goalie: { stats: {}, basis: "Unknown" } };
   const context = history();
-  const away = { ...side, flag_context: context };
+  const away = {
+    ...side,
+    flag_context: context,
+    signals: [{ id: "back_to_back", label: "B2B", detail: "Second night." }],
+  };
   const home = { ...side, flag_context: opponent };
   fp.matchups = [fp.matchups[0]];
   fp.matchups[0].away.flag_context = context;
@@ -104,63 +108,60 @@ test("compact flags expand without navigation, save between slates and reset", a
   await page.setViewportSize({ width: 375, height: 700 });
   await page.goto("/?date=" + date);
   const card = page.locator(".game-card").first();
-  await expect(card.locator(".signal-icon")).toHaveCount(3);
+  await expect(page.locator(".game-card .puck-drop")).toHaveText(["7:00 PM ET", "7:00 PM ET"]);
+  await expect(card.locator(".signal-icon")).toHaveCount(9);
+  await expect(card.locator(".signal-more")).toHaveCount(0);
+  await expect(card.locator('.away-flags [aria-label^="BOS · "]')).toHaveCount(7);
+  await expect(card.locator('.home-flags [aria-label^="TOR · "]')).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
   // Web font loading must not shift the card by a toolbar row underneath a tap.
   const tops = await page.locator(".slate-toolbar .toolbar-right > div").evaluateAll(els => els.map(e => e.offsetTop));
   expect(tops[0]).toBe(tops[1]);
-  await expect(card.locator(".signal-more")).toHaveText("+6");
-  const heights = await page.locator(".game-time").evaluateAll((els) => els.map((e) => e.clientHeight));
-  expect(heights[0]).toBe(heights[1]);
+  for (const width of [320, 375, 1440]) {
+    await page.setViewportSize({ width, height: 700 });
+    const bar = (await card.locator(".game-time").boundingBox())!;
+    const time = (await card.locator(".puck-drop").boundingBox())!;
+    const middle = bar.x + bar.width / 2;
+    expect(Math.abs(time.x + time.width / 2 - middle)).toBeLessThan(1);
+    for (const side of ["away", "home"]) {
+      for (const icon of await card.locator(`.${side}-flags .signal-icon`).all()) {
+        await expect(icon).toBeVisible();
+        const box = (await icon.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(side === "away" ? bar.x : time.x + time.width);
+        expect(box.x + box.width).toBeLessThanOrEqual(side === "away" ? time.x : bar.x + bar.width);
+        expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
+      }
+    }
+  }
   const dialog = page.getByRole("dialog");
-  const more = card.locator(".signal-more");
-  const preview = page.getByRole("tooltip");
-  await more.hover();
-  await expect(preview.locator(".flag-list > div")).toHaveCount(8);
-  await expect(preview).toContainText("BOS @ TOR");
-  await expect(preview).toContainText("6.0% over the last 10 games vs. 2.0% in the previous 10");
-  await expect(dialog).toHaveCount(0);
-  const bounds = (await preview.boundingBox())!;
-  expect(bounds.x).toBeGreaterThanOrEqual(0);
-  expect(bounds.x + bounds.width).toBeLessThanOrEqual(375);
-  expect(bounds.y + bounds.height).toBeLessThanOrEqual(700);
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 80, { steps: 16 });
-  await page.mouse.wheel(0, 600);
-  await expect(preview.locator(".flag-list > div").last()).toBeInViewport();
-  await preview.locator(".flag-list > div").last().click();
-  await expect(page).toHaveURL(/\/?\?date=2026-12-29$/);
+  const hot = card.locator(".signal-hot .signal-icon");
+  await hot.hover();
+  await expect(card.getByRole("tooltip")).toContainText("6.0% over the last 10 games vs. 2.0% in the previous 10");
   await page.mouse.move(1, 1);
-  await expect(preview).toHaveCount(0);
-  await more.focus();
-  await expect(preview).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(preview).toHaveCount(0);
-  await card.getByRole("button", { name: /Show all 8 flags/ }).press("Enter");
-  await expect(dialog.locator(".flag-list > div")).toHaveCount(8);
-  await expect(dialog).toContainText("6.0% over the last 10 games vs. 2.0% in the previous 10");
-  await page.keyboard.press("Escape");
-  await expect(dialog).not.toBeVisible();
+  await card.locator(".signal-trip .signal-icon").click();
+  await expect(card.getByRole("tooltip")).toContainText("Extended road trip");
   await expect(page).toHaveURL(/\/?\?date=2026-12-29$/);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
   const settings = page.getByRole("button", { name: "Flag settings" });
   await settings.click();
   await dialog.getByLabel("Shooting gap (pp)").fill("6");
   await dialog.getByLabel("Results vs. expected goals").uncheck();
   await dialog.getByRole("button", { name: "Apply flags" }).click();
-  await expect(card.locator(".signal-more")).toHaveText("+4");
+  await expect(card.locator(".signal-icon")).toHaveCount(7);
+  await expect(hot).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/first-period?date=2026-09-26");
-  await expect(card.locator(".signal-more")).toHaveText("+4");
-  await more.hover();
-  await expect(preview.locator(".flag-list > div")).toHaveCount(6);
-  await expect(preview).not.toContainText("Hot shooting");
-  await page.keyboard.press("Escape");
-  await expect(preview).toHaveCount(0);
+  await expect(card.locator(".signal-icon")).toHaveCount(6);
+  await expect(hot).toHaveCount(0);
   await settings.click();
   await expect(dialog.getByLabel("Shooting gap (pp)")).toHaveValue("6");
   await dialog.getByRole("button", { name: "Reset defaults" }).click();
   await dialog.getByRole("button", { name: "Apply flags" }).click();
-  await expect(card.locator(".signal-more")).toHaveText("+6");
-  await card.locator(".signal-more").click();
-  await expect(dialog).toContainText("Hot shooting");
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card.locator(".signal-icon")).toHaveCount(8);
+  await expect(card.locator(".signal-more")).toHaveCount(0);
+  await hot.focus();
+  await expect(card.getByRole("tooltip")).toContainText("Hot shooting");
+  expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy();
   expect(posts).toEqual([]);
 });

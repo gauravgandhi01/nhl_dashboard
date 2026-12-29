@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowRight,
@@ -30,6 +30,7 @@ import {
   type TeamSignal,
 } from "./matchupFlags";
 import type { Game } from "./types";
+import { formatGameTime } from "./dates";
 import { isFinal, isLive, ScoreStatus } from "./SlateScores";
 import "./cardFlags.css";
 
@@ -83,12 +84,10 @@ function Modal({
   title,
   close,
   children,
-  compact = false,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
-  compact?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -99,7 +98,7 @@ function Modal({
   }, []);
   return createPortal(
     <dialog
-      className={"flag-dialog" + (compact ? " compact" : "")}
+      className="flag-dialog"
       ref={ref}
       aria-labelledby={id}
       onCancel={close}
@@ -248,18 +247,26 @@ const icons = new Map([
   ["leading", ChartNoAxesColumnDecreasing],
 ]);
 
-function Badge({ signal }: { signal: TeamSignal }) {
-  const Icon = icons.get(signal.id) ?? Flag;
-  return (
-    <>
-      <Icon size={11} aria-hidden="true" />
-      {signal.team}
-    </>
-  );
-}
-
-export function CardHeader({ game, signals }: { game: Game; signals: TeamSignal[] }) {
+export function CardHeader({ game, signals, alignToLogos = false }: {
+  game: Game;
+  signals: TeamSignal[];
+  alignToLogos?: boolean;
+}) {
   const matchup = game.away.abbrev + " @ " + game.home.abbrev;
+  if (alignToLogos) {
+    const upcoming = game.state === "FUT" || game.state === "PRE";
+    const start = upcoming ? formatGameTime(game.start) : null;
+    return (
+      <div className="game-time main-card-flags">
+        {upcoming && (
+          <time className="puck-drop" dateTime={start ? game.start : undefined} title="Scheduled puck drop">
+            {start ? <>{start} <span className="muted">ET</span></> : "TBD"}
+          </time>
+        )}
+        <CardSignals signals={signals} awayTeam={game.away.abbrev} />
+      </div>
+    );
+  }
   const warning =
     game.schedule_state === "PPD"
       ? "Postponed"
@@ -275,156 +282,54 @@ export function CardHeader({ game, signals }: { game: Game; signals: TeamSignal[
       ) : (
         <span className="status">{matchup}</span>
       )}
-      {!warning && <CardSignals matchup={matchup} signals={signals} />}
+      {!warning && <CardSignals signals={signals} />}
       <ArrowRight size={16} className="card-arrow" />
     </div>
   );
 }
 
-function CardSignals({ signals, matchup }: { signals: TeamSignal[]; matchup: string }) {
-  const id = useId();
-  if (!signals.length) return null;
-  const visible = signals.length > 3 ? signals.slice(0, 2) : signals;
-  const extra = signals.length - visible.length;
+function SignalIcon({ signal, showTeam }: { signal: TeamSignal; showTeam: boolean }) {
+  const tooltipId = useId();
+  const Icon = icons.get(signal.id) ?? Flag;
   return (
-    <span className="card-signals">
-      {visible.map((signal, index) => {
-        const tooltipId = `${id}-${index}`;
-        return (
-          <span className={`signal-flag signal-${signal.id}`} key={`${signal.team}-${signal.id}`}>
-            <span
-              className="signal-icon"
-              role="img"
-              tabIndex={0}
-              aria-label={`${signal.team} · ${signal.label}`}
-              aria-describedby={tooltipId}
-              onClick={(event) => {
-                event.preventDefault();
-                event.currentTarget.focus();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") event.preventDefault();
-                if (event.key === "Escape") event.currentTarget.blur();
-              }}
-            >
-              <Badge signal={signal} />
-            </span>
-            <span className="signal-tooltip" id={tooltipId} role="tooltip">
-              <strong aria-hidden="true">
-                {signal.team} · {signal.label}
-              </strong>
-              {signal.detail}
-            </span>
-          </span>
-        );
-      })}
-      {extra > 0 && <MoreFlags signals={signals} matchup={matchup} extra={extra} />}
+    <span className={`signal-flag signal-${signal.id}`}>
+      <span
+        className="signal-icon"
+        role="img"
+        tabIndex={0}
+        aria-label={`${signal.team} · ${signal.label}`}
+        aria-describedby={tooltipId}
+        onClick={(event) => {
+          event.preventDefault();
+          event.currentTarget.focus();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") event.preventDefault();
+          if (event.key === "Escape") event.currentTarget.blur();
+        }}
+      >
+        <Icon size={showTeam ? 11 : 13} aria-hidden="true" />
+        {showTeam && signal.team}
+      </span>
+      <span className="signal-tooltip" id={tooltipId} role="tooltip">
+        <strong aria-hidden="true">{signal.team} · {signal.label}</strong>
+        {signal.detail}
+      </span>
     </span>
   );
 }
 
-function FlagList({ signals }: { signals: TeamSignal[] }) {
-  return (
-    <div className="flag-list">
-      {signals.map((signal) => (
-        <div key={signal.team + signal.id}>
-          <span className={`signal-icon signal-${signal.id}`}>
-            <Badge signal={signal} />
-          </span>
-          <div>
-            <strong>{signal.label}</strong>
-            <p>{signal.detail}</p>
-          </div>
-        </div>
-      ))}
-    </div>
+function CardSignals({ signals, awayTeam }: { signals: TeamSignal[]; awayTeam?: string }) {
+  if (!signals.length) return null;
+  const icon = (signal: TeamSignal) => (
+    <SignalIcon key={`${signal.team}-${signal.id}`} signal={signal} showTeam={!awayTeam} />
   );
-}
-
-function MoreFlags({ signals, matchup, extra }: { signals: TeamSignal[]; matchup: string; extra: number }) {
-  const id = useId();
-  const trigger = useRef<HTMLSpanElement>(null);
-  const preview = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<"preview" | "dialog" | null>(null);
-  const hidePreview = () => setView((current) => current === "preview" ? null : current);
-
-  useLayoutEffect(() => {
-    if (view !== "preview") return;
-    const panel = preview.current!;
-    const position = () => {
-      const rect = trigger.current!.getBoundingClientRect();
-      const below = window.innerHeight - rect.bottom;
-      const above = rect.top > below && below < panel.scrollHeight + 12;
-      const left = Math.min(rect.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 12);
-      panel.style.left = Math.max(12, left) + "px";
-      panel.style.top = above ? "auto" : rect.bottom + "px";
-      panel.style.bottom = above ? window.innerHeight - rect.top + "px" : "auto";
-      panel.style.maxHeight = (above ? rect.top : below) - 12 + "px";
-      panel.classList.toggle("above", above);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") hidePreview();
-    };
-    position();
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position);
-    document.addEventListener("keydown", escape);
-    return () => {
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [view]);
+  if (!awayTeam) return <span className="card-signals">{signals.map(icon)}</span>;
 
   return (
-    <span
-      className="signal-flag"
-      onPointerEnter={(e) => {
-        if (e.pointerType !== "touch" && !view) setView("preview");
-      }}
-      onPointerLeave={hidePreview}
-    >
-      <span
-        ref={trigger}
-        role="button"
-        tabIndex={0}
-        className="signal-icon signal-more"
-        aria-label={`Show all ${signals.length} flags for ${matchup}`}
-        aria-describedby={view === "preview" ? id : undefined}
-        aria-haspopup="dialog"
-        onFocus={(e) => {
-          if (e.currentTarget.matches(":focus-visible") && !view) setView("preview");
-        }}
-        onBlur={hidePreview}
-        onClick={(e) => {
-          e.preventDefault();
-          e.currentTarget.focus();
-          setView("dialog");
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            setView("dialog");
-          }
-        }}
-      >
-        +{extra}
-      </span>
-      {view === "preview" && createPortal(
-        <div ref={preview} className="flag-preview" id={id} role="tooltip"
-          onClick={(e) => e.stopPropagation()}>
-          <div className="flag-preview-panel">
-            <header>{matchup} · {signals.length} flags</header>
-            <FlagList signals={signals} />
-          </div>
-        </div>,
-        document.body,
-      )}
-      {view === "dialog" && (
-        <Modal title={matchup + " · Matchup flags"} close={() => setView(null)} compact>
-          <FlagList signals={signals} />
-        </Modal>
-      )}
+    <span className="card-signals">
+      <span className="away-flags">{signals.filter((s) => s.team === awayTeam).map(icon)}</span>
+      <span className="home-flags">{signals.filter((s) => s.team !== awayTeam).map(icon)}</span>
     </span>
   );
 }

@@ -101,11 +101,11 @@ export function ScoreStatus({ game, compact = false }: { game: Game; compact?: b
 export function ScoreLine({ game, logos = false }: { game: Game; logos?: boolean }) {
   return (
     <span className="score-line" aria-live="polite" aria-atomic="true">
-      {logos ? <TeamLogo team={game.away} alt={game.away.name || game.away.abbrev} /> : <span>{game.away.abbrev}</span>}
+      {logos && <TeamLogo team={game.away} alt={game.away.name || game.away.abbrev} />}
       <b>{game.away.score ?? "–"}</b>
       <span aria-hidden="true">–</span>
       <b>{game.home.score ?? "–"}</b>
-      {logos ? <TeamLogo team={game.home} alt={game.home.name || game.home.abbrev} /> : <span>{game.home.abbrev}</span>}
+      {logos && <TeamLogo team={game.home} alt={game.home.name || game.home.abbrev} />}
     </span>
   );
 }
