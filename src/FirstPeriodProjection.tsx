@@ -1,5 +1,14 @@
 import { useState } from "react";
 import { formatDate } from "./dates";
+import {
+  EvidenceV2, MarketStudy,
+  FormV2,
+  MarketGap,
+  type Market,
+  type Report,
+  type Profile,
+  type Scenario,
+} from "./PeriodResearch";
 import "./firstPeriodProjection.css";
 
 type Net = {
@@ -9,6 +18,8 @@ type Net = {
   choices: Record<string, number>;
 };
 export type Projection = {
+  scenarios?: Record<string, Scenario>;
+  profiles?: Record<string, Profile>;
   away: Net;
   home: Net;
   total: number;
@@ -22,6 +33,8 @@ const labels = {
   starters: "Known starters*",
 };
 export type Model = {
+  research?: Report;
+  warning?: string;
   games: number;
   warmup: number;
   shots: number;
@@ -47,6 +60,18 @@ const fair = (p: number) => {
 };
 
 export function ModelEvidence({ model }: { model: Model }) {
+  if (model.research)
+    return (
+      <>
+        <EvidenceV2 report={model.research} />
+        <MarketStudy />
+        {!!model.research.lag && (
+          <p className="warning fp-forecast-note">
+            The forecast is missing {model.research.lag} recent games. Waiting for the next update.
+          </p>
+        )}
+      </>
+    );
   const test = model.backtest;
   if (model.games < model.warmup)
     return (
@@ -58,7 +83,7 @@ export function ModelEvidence({ model }: { model: Model }) {
   return (
     <details className="fp-evidence">
       <summary>
-        Experimental projections{" "}
+        {model.warning || "Experimental projections"}{" "}
         <span>
           Season baseline {model.league_mean.toFixed(2)} goals
           {test && <> · {test.games} games backtested</>}
@@ -132,110 +157,128 @@ export function ModelEvidence({ model }: { model: Model }) {
 }
 
 export function ProjectionStrip({ forecast }: { forecast: Projection }) {
-  const confirmed = Number(!!forecast.home.confirmed) + Number(!!forecast.away.confirmed);
+  const goals = forecast.total.toFixed(2);
+  const over = fair(forecast.over);
   return (
-    <div
+    <span
       className="fp-prediction"
-      title="Expected first-period goals. Open the matchup to change goalies or see the goal distribution."
+      role="group"
+      aria-label={`Projected first-period goals ${goals}, fair American odds for over 1.5 ${over}`}
     >
-      <span>
-        <small>Projected 1P</small>
-        <b>{forecast.total.toFixed(2)}</b>
-      </span>
-      <span>
-        <small>Over 1.5</small>
-        <b>{percent(forecast.over)}</b>
-      </span>
-      <span>
-        <small>Goalies</small>
-        {confirmed ? confirmed + "/2 confirmed" : "Rotation"}
-      </span>
-    </div>
+      <span title="Projected first-period goals" aria-hidden="true">{goals}</span>
+      <span title="Fair American odds for over 1.5 first-period goals" aria-hidden="true">{over}</span>
+    </span>
   );
 }
 
 type Club = { team: { abbrev: string }; goalies: { id: number; name: string }[] };
-export function ProjectionDetail({ forecast, away, home }: { forecast: Projection; away: Club; home: Club }) {
+export function ProjectionDetail({
+  forecast,
+  away,
+  home,
+  market,
+}: {
+  forecast: Projection;
+  away: Club;
+  home: Club;
+  market?: Market;
+}) {
   const [picks, setPicks] = useState({ away: "", home: "" });
   const sides = { away, home };
   const allowed = (key: keyof typeof sides) => {
     const net = forecast[key];
     return picks[key] === "rotation" ? net.rotation : (net.choices[picks[key]] ?? net.allowed);
   };
-  const awayGoals = allowed("home"),
-    homeGoals = allowed("away");
+  const keys = (["away", "home"] as const).map((k) =>
+    picks[k] === "rotation" ? "0" : picks[k] || String(forecast[k].confirmed || 0),
+  );
+  const scenario = forecast.scenarios?.[keys.join("/")];
+  const awayGoals = scenario?.away_goals ?? allowed("home"),
+    homeGoals = scenario?.home_goals ?? allowed("away");
   const total = awayGoals + homeGoals;
   const zero = Math.exp(-total),
     one = total * zero,
     two = (one * total) / 2;
-  const over = 1 - zero - one;
+  const over = scenario?.over ?? 1 - zero - one;
   const changed = !!(picks.home || picks.away);
   return (
-    <section className="fp-scenario">
-      <div>
-        <h2>{changed ? "Goalie scenario" : "First-period forecast"}</h2>
-        <div className="fp-mean">
-          <b>{total.toFixed(2)}</b> projected goals
-        </div>
-        <p>
-          {away.team.abbrev} {awayGoals.toFixed(2)} &nbsp; + &nbsp; {home.team.abbrev} {homeGoals.toFixed(2)}
-        </p>
-        <div className="fp-fair">
-          <span>
-            Over 1.5 <strong>{percent(over)}</strong> · fair {fair(over)}
-          </span>
-          <span>
-            Under 1.5 <strong>{percent(1 - over)}</strong> · fair {fair(1 - over)}
-          </span>
-        </div>
-      </div>
-      <div>
-        <h3>Goal distribution</h3>
-        {[zero, one, two, 1 - zero - one - two].map((p, i) => (
-          <div className="fp-probability" key={i}>
-            <span>{i === 3 ? "3+" : i}</span>
-            <i>
-              <b style={{ width: percent(p) }} />
-            </i>
-            <span>{percent(p)}</span>
+    <>
+      <section className="fp-scenario">
+        <div>
+          <h2>{changed ? "Goalie scenario" : "First-period forecast"}</h2>
+          <div className="fp-mean">
+            <b>{total.toFixed(2)}</b> projected goals
           </div>
-        ))}
-      </div>
-      <div>
-        <h3>Test different starters</h3>
-        {(["away", "home"] as const).map((key) => {
-          const net = forecast[key],
-            club = sides[key];
-          const confirmed = club.goalies.find((g) => g.id === net.confirmed);
-          return (
-            <label key={key}>
-              {club.team.abbrev}
-              <select
-                aria-label={club.team.abbrev + " projection goalie"}
-                value={picks[key]}
-                onChange={(e) => setPicks({ ...picks, [key]: e.target.value })}
-              >
-                <option value="">{confirmed ? confirmed.name + " · confirmed" : "Recent rotation"}</option>
-                {confirmed && <option value="rotation">Recent rotation</option>}
-                {club.goalies
-                  .filter((g) => g.id !== net.confirmed)
-                  .map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          );
-        })}
-        {changed ? (
-          <button onClick={() => setPicks({ away: "", home: "" })}>
-            Reset to {forecast.total.toFixed(2)} goals
-          </button>
-        ) : (
-          <p>Unconfirmed starters use the recent rotation.</p>
-        )}
-      </div>
-    </section>
+          <p>
+            {away.team.abbrev} {awayGoals.toFixed(2)} &nbsp; + &nbsp; {home.team.abbrev}{" "}
+            {homeGoals.toFixed(2)}
+          </p>
+          <div className="fp-fair">
+            <span>
+              Over 1.5 <strong>{percent(over)}</strong> · fair {fair(over)}
+            </span>
+            <span>
+              Under 1.5 <strong>{percent(1 - over)}</strong> · fair {fair(1 - over)}
+            </span>
+          </div>
+          {scenario?.v2 && (
+            <p className="fp-v2-comparison">
+              V2 comparison · {scenario.v2.total.toFixed(2)} goals · Over 1.5 {percent(scenario.v2.over)}
+            </p>
+          )}
+          {scenario && <MarketGap market={market} over={over} />}
+        </div>
+        <div>
+          <h3>Goal distribution</h3>
+          {(scenario?.goals ?? [zero, one, two, 1 - zero - one - two]).map((p, i) => (
+            <div className="fp-probability" key={i}>
+              <span>{i === 3 ? "3+" : i}</span>
+              <i>
+                <b style={{ width: percent(p) }} />
+              </i>
+              <span>{percent(p)}</span>
+            </div>
+          ))}
+        </div>
+        <div>
+          <h3>Test different starters</h3>
+          {(["away", "home"] as const).map((key) => {
+            const net = forecast[key],
+              club = sides[key];
+            const confirmed = club.goalies.find((g) => g.id === net.confirmed);
+            return (
+              <label key={key}>
+                {club.team.abbrev}
+                <select
+                  aria-label={club.team.abbrev + " projection goalie"}
+                  value={picks[key]}
+                  onChange={(e) => setPicks({ ...picks, [key]: e.target.value })}
+                >
+                  <option value="">{confirmed ? confirmed.name + " · confirmed" : "Recent rotation"}</option>
+                  {confirmed && <option value="rotation">Recent rotation</option>}
+                  {club.goalies
+                    .filter((g) => g.id !== net.confirmed)
+                    .map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            );
+          })}
+          {changed ? (
+            <button onClick={() => setPicks({ away: "", home: "" })}>
+              Reset to {forecast.total.toFixed(2)} goals
+            </button>
+          ) : (
+            <p>Unconfirmed starters use the recent rotation.</p>
+          )}
+        </div>
+      </section>
+      {forecast.profiles && (
+        <FormV2 profiles={forecast.profiles} keys={keys} clubs={[away.team.abbrev, home.team.abbrev]} />
+      )}
+    </>
   );
 }

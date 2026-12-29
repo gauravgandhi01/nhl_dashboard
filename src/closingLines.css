@@ -1,0 +1,247 @@
+.closing-lines .page-heading {
+  margin-bottom: 20px;
+}
+.closing-lines label,
+.closing-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.closing-lines select {
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.closing-summary {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.closing-lines th {
+  position: sticky;
+  top: 0;
+  font-size: 11px;
+}
+.closing-lines td {
+  font-size: 13px;
+  padding-block: 8px;
+}
+.closing-lines time,
+.closing-lines small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.closing-team {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+}
+.closing-team img {
+  width: 26px;
+  height: 26px;
+}
+.closing-code {
+  display: none;
+}
+.closing-lines .closing-price {
+  font: 500 13px var(--mono);
+  color: var(--green);
+}
+.closing-lines :is(th, td):last-child {
+  text-align: right;
+}
+@media (max-width: 900px) {
+  .closing-name {
+    display: none;
+  }
+  .closing-code {
+    display: inline;
+  }
+}
+@media (max-width: 600px) {
+  .closing-lines label {
+    width: 100%;
+  }
+  .closing-lines select {
+    flex: 1;
+  }
+  .closing-lines th {
+    font-size: 10px;
+    padding-inline: 2px;
+  }
+  .closing-lines td,
+  .closing-lines .closing-price {
+    padding: 11px 2px;
+    font-size: 11px;
+  }
+  .closing-team img {
+    display: none;
+  }
+}
+
+.market-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 14px 12px;
+  padding: 16px;
+  background: #191a1c;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.market-filters label {
+  display: grid;
+  flex: 1 0 auto;
+  gap: 6px;
+  font-size: 11px;
+}
+.market-filters input,
+.market-filters select {
+  background: #222428;
+  color: #e4e5e7;
+  border: 1px solid #3b3e43;
+  border-radius: 4px;
+  font-size: 12px;
+  height: 34px;
+  padding: 6px 8px;
+  width: 100%;
+}
+.market-bounds {
+  display: grid;
+  grid-template-columns: minmax(94px, 1fr) minmax(62px, 0.85fr);
+  align-items: end;
+  flex-grow: 1;
+}
+.market-bounds select {
+  border-radius: 4px 0 0 4px;
+}
+.market-bounds input {
+  border-radius: 0 4px 4px 0;
+}
+.market-filters input[aria-label="Maximum moneyline"] {
+  min-width: 85px;
+}
+.market-filters .text-button {
+  height: 34px;
+}
+.market-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 12px 0 18px;
+}
+.closing-summary {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.closing-summary strong {
+  color: #e4e5e7;
+}
+.market-negative {
+  color: #e3a0a2;
+}
+.market-ranking :is(td, th):not(:first-child) {
+  text-align: right;
+}
+.market-ranking th button {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+.market-ranking th button:hover,
+.market-ranking a:hover {
+  color: var(--green);
+}
+.market-ranking td {
+  padding: 12px 8px;
+}
+.market-ranking td:first-child {
+  position: sticky;
+  left: 0;
+  background: #191a1c;
+}
+@media (min-width: 1000px) {
+  .market-scenarios {
+    display: grid;
+    grid-template-columns: 1fr 2.2fr 1.4fr 1.4fr 1.8fr 1.1fr;
+  }
+  .market-scenarios label {
+    min-width: 0;
+  }
+  .market-scenarios .filter-opponent {
+    grid-row: 2;
+    grid-column: 2;
+  }
+  .market-scenarios .filter-rest {
+    grid-row: 2;
+    grid-column: 3;
+  }
+  .market-scenarios .filter-last {
+    grid-row: 2;
+    grid-column: 4;
+  }
+  .market-scenarios .filter-stage {
+    grid-row: 2;
+    grid-column: 5;
+  }
+  .market-scenarios .text-button {
+    grid-column: 6;
+  }
+}
+@media (max-width: 780px) {
+  .market-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+  }
+  .market-filters label {
+    min-width: 0;
+  }
+  .market-filters .filter-team,
+  .market-filters .filter-opponent,
+  .market-bounds {
+    grid-column: 1/-1;
+  }
+  .market-filters .filter-stage {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .market-filters .filter-last {
+    grid-column: 1;
+  }
+  .market-filters .filter-rest {
+    grid-row: 5;
+    grid-column: 2;
+  }
+  .market-filters .text-button {
+    grid-column: 2;
+    grid-row: 6;
+  }
+  .market-filters:not(.market-scenarios) .filter-rest {
+    grid-row: 4;
+  }
+  .market-filters:not(.market-scenarios) .text-button {
+    grid-row: 5;
+  }
+  .market-filters {
+    gap: 10px;
+  }
+  .closing-lines .page-heading {
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .market-note {
+    margin: 8px 0 12px;
+  }
+  .market-filters input[aria-label="Maximum moneyline"] {
+    width: 100%;
+  }
+  .market-ranking :is(td, th) {
+    padding: 10px 7px;
+  }
+}

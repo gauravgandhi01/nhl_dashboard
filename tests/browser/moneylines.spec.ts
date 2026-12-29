@@ -154,6 +154,7 @@ test("moneylines show configuration and retained prices on provider errors", asy
     }),
   );
   await page.reload();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Refresh moneylines" }),
   ).toHaveAttribute(

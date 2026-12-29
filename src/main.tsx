@@ -11,8 +11,6 @@ import {
 } from "react-router-dom";
 import {
   ArrowLeft,
-  Flag,
-  ArrowRight,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -30,21 +28,25 @@ import type {
   CardComparison,
   CardSide,
   Stats,
-  Team,
 } from "./types";
 import "./style.css";
-import { RefreshButton } from "./RefreshButton";
+import { CardHeader, useFlagSettings } from "./CardFlags";
+import { matchupFlags } from "./matchupFlags";
+import { RefreshMenu } from "./RefreshButton";
 import { Players } from "./Players";
 import { Props } from "./Props";
 import { Goalies } from "./Goalies";
 import { FirstPeriod } from "./FirstPeriod";
 import { Streaks } from "./Streaks";
 import { StanleyCup } from "./StanleyCup";
+import { BookMovement, Deployment } from "./PuckMarkets";
+import { ClosingLines, type ClosingLinesData } from "./ClosingLines";
 import { OddsAdmin } from "./OddsAdmin";
 import { usePlayerProps, PropsControls, PropsRefreshButton, CompactProps, type PropsState } from "./PlayerProps";
-import { useMoneylines, MoneylineControls, TeamMoneyline, GameTotal } from "./Moneylines";
+import { useMoneylines, moneylineMove, MoneylineControls, TeamMoneyline, PinnacleOpener, GameTotal, PregameOdds } from "./Moneylines";
 import { et, todayEt, formatDate, formatTimestamp } from "./dates";
 import { GoalList, Scoreboard, ScoreLine, ScoreStatus, isFinal, isLive, useScores } from "./SlateScores";
+import { TeamLogo } from "./TeamLogo";
 
 const today = todayEt;
 const time = (value: string) =>
@@ -64,7 +66,7 @@ const fmt = (n: number | null | undefined, digits = 1, suffix = "") =>
 const record = (s: Stats) =>
   s.wins == null ? "--" : `${s.wins}-${s.losses}-${s.ot_losses}`;
 const isUpcoming = (g: Game) => ["FUT", "PRE"].includes(g.state);
-const isStarted = (g: Game) => isLive(g) || isFinal(g);
+const hasStarted = (g: Game) => isLive(g) || isFinal(g);
 const keyName = (value: string) =>
   value
     .normalize("NFKD")
@@ -89,11 +91,15 @@ function useData<T>(url: string) {
     refreshing: boolean;
   }>({ data: null, error: null, loading: true, refreshing: false });
   const [revision, setRevision] = useState(0);
+  const lastUrl = React.useRef(url);
   useEffect(() => {
     let active = true;
     let busy = false;
     const controller = new AbortController();
-    setState({ data: null, error: null, loading: true, refreshing: false });
+    if (url !== lastUrl.current) {
+      lastUrl.current = url;
+      setState({ data: null, error: null, loading: true, refreshing: false });
+    }
     const load = async () => {
       if (busy) return;
       busy = true;
@@ -131,22 +137,6 @@ function useData<T>(url: string) {
   return { ...state, refresh: () => setRevision((r) => r + 1) };
 }
 
-function Logo({ team, large = false }: { team: Team; large?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  return failed || !team.logo ? (
-    <span className={`logo fallback ${large ? "large" : ""}`}>
-      {team.abbrev}
-    </span>
-  ) : (
-    <img
-      className={`logo ${large ? "large" : ""}`}
-      src={team.logo}
-      alt=""
-      onError={() => setFailed(true)}
-    />
-  );
-}
-
 function IconButton({
   label,
   children,
@@ -165,11 +155,13 @@ function IconButton({
 }
 
 function TopbarDateControls() {
-  const propsPage = useLocation().pathname === "/props";
+  const { pathname } = useLocation();
+  const propsPage = pathname === "/props";
   const now = today();
   const seasonStart = Number(now.slice(0, 4)) - Number(now.slice(5, 7) < "07");
   const minimum = propsPage ? seasonStart + "-07-01" : now;
   const [params, setParams] = useSearchParams();
+  if (pathname === "/closing-lines" || (pathname === "/stanley-cup" && params.get("view") === "market")) return null;
   const date = /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "")
     ? params.get("date")!
     : today();
@@ -370,46 +362,6 @@ function CardForm({ side, placement }: { side?: CardSide; placement: "away" | "h
   );
 }
 
-function CardSignals({ game, comparison }: { game: Game; comparison?: CardComparison }) {
-  const signals = [comparison?.away, comparison?.home].flatMap((side, index) =>
-    (side?.signals || []).map(signal => ({
-      ...signal,
-      team: index === 0 ? game.away.abbrev : game.home.abbrev,
-    })),
-  );
-  if (!signals.length) return null;
-  return (
-    <span
-      className="card-signals"
-      tabIndex={0}
-      aria-label={signals.map(signal => `${signal.team}: ${signal.detail}`).join("; ")}
-      onClick={event => {
-        event.preventDefault();
-        event.currentTarget.focus();
-      }}
-      onKeyDown={event => {
-        if (event.key === "Enter" || event.key === " ") event.preventDefault();
-        if (event.key === "Escape") event.currentTarget.blur();
-      }}
-    >
-      <Flag size={10} />
-      <span className="signal-summary">
-        {signals.length === 1
-          ? `${signals[0].team} ${signals[0].label}`
-          : `${signals.length} flags`}
-      </span>
-      <span className="signal-tooltip" role="tooltip">
-        {signals.map(signal => (
-          <span className={`signal-flag signal-${signal.id}`} key={`${signal.team}-${signal.id}`}>
-            <strong>{signal.team} · {signal.label}</strong>
-            <span>{signal.detail}</span>
-          </span>
-        ))}
-      </span>
-    </span>
-  );
-}
-
 function cardRecord(record: string | null) {
   if (!record) {
     return "--";
@@ -432,32 +384,42 @@ function CardStats({
 }) {
   const a = comparison?.away,
     h = comparison?.home;
-  const scored = isLive(game) || isFinal(game);
+  const live = isLive(game);
+  const scored = live || isFinal(game);
   return (
     <div className="card-stats">
       <div className="card-matchup">
         <div className="card-team card-away" role="group" aria-label={game.away.name} title={game.away.name}>
-          <Logo team={game.away} />
+          <TeamLogo team={game.away} />
           <span className="card-record" title="Team record (W–L–OT) and points">{cardRecord(game.away.record)}</span>
         </div>
         <span className="card-center-market">
-          {scored && <ScoreLine game={game} />}
-          <span className="card-moneylines">
-            <span className="card-ml-slot">
-              <TeamMoneyline game={game} odds={odds} side="away" />
-            </span>
-            <span className="eyebrow">{scored ? "" : "AT"}</span>
-            <span className="card-ml-slot">
-              <TeamMoneyline game={game} odds={odds} side="home" />
-            </span>
-          </span>
-          <GameTotal game={game} odds={odds} />
+          {scored ? (
+            <>
+              <ScoreLine game={game} />
+              {!live && <PregameOdds game={game} odds={odds} />}
+            </>
+          ) : (
+            <>
+              <span className="card-moneylines">
+                <span className="card-ml-slot">
+                  <TeamMoneyline game={game} odds={odds} side="away" />
+                </span>
+                <span className="eyebrow">AT</span>
+                <span className="card-ml-slot">
+                  <TeamMoneyline game={game} odds={odds} side="home" />
+                </span>
+              </span>
+              <GameTotal game={game} odds={odds} />
+            </>
+          )}
         </span>
         <div className="card-team card-home" role="group" aria-label={game.home.name} title={game.home.name}>
-          <Logo team={game.home} />
+          <TeamLogo team={game.home} />
           <span className="card-record" title="Team record (W–L–OT) and points">{cardRecord(game.home.record)}</span>
         </div>
       </div>
+      <PinnacleOpener game={game} odds={odds} />
       {scored && <GoalList game={game} />}
       <CardMetric
         label="5v5 xG%"
@@ -501,10 +463,6 @@ function CardStats({
           L5 form
         </span>
         <CardForm side={h} placement="home" />
-      </div>
-      <div className="card-goalie-heading">
-        <span>GOALTENDING</span>
-        <span>SEASON</span>
       </div>
       <div className="card-goalie-names">
         {[a, h].map((side, i) => (
@@ -558,20 +516,20 @@ function CardStats({
         away={a?.goalie.stats.gsax}
         home={h?.goalie.stats.gsax}
       />
-      <div
-        className="card-coverage"
-        title="MoneyPuck games available for goals saved above expected"
-      >
-        <span>{a?.goalie.advanced_games ?? 0} GP</span>
-        <span>GSAx coverage / MoneyPuck</span>
-        <span>{h?.goalie.advanced_games ?? 0} GP</span>
-      </div>
+      {live && <PregameOdds game={game} odds={odds} />}
     </div>
   );
 }
 
 const postponedGame = (game: Game) =>
   ["PPD", "CNCL", "CANCELLED", "CANCELED"].includes(game.schedule_state);
+
+const slateTabs = [
+  ["upcoming", "Upcoming"],
+  ["started", "Started"],
+  ["final", "Final"],
+] as const;
+type SlateTab = (typeof slateTabs)[number][0];
 
 function Slate() {
   const [params, setParams] = useSearchParams();
@@ -582,18 +540,25 @@ function Slate() {
   const { data, error, loading, refreshing, refresh } = useData<SlateData>(
     slateUrl,
   );
-  const [selection, setFilter] = useState<string | null>(null);
+  const [selection, setFilter] = useState<SlateTab | null>(null);
   const [b2bOnly, setB2bOnly] = useState(false);
   const [confirmedOnly, setConfirmedOnly] = useState(false);
-  const odds = useMoneylines(date);
   const { games, stale } = useScores(data?.date === date ? data : null);
+  const startedIds = data?.date === date ? games.filter(hasStarted).map(g => g.id).sort().join(",") : null;
+  const odds = useMoneylines(date, startedIds);
+  const flags = useFlagSettings();
   useEffect(() => {
     setFilter(null);
     setB2bOnly(false);
     setConfirmedOnly(false);
   }, [date]);
   const playable = games.filter((g) => !postponedGame(g));
-  const filter = selection ?? (playable.length && !playable.some(isUpcoming) ? "started" : "upcoming");
+  const gamesByTab = {
+    upcoming: playable.filter(isUpcoming),
+    started: playable.filter(isLive),
+    final: playable.filter(isFinal),
+  };
+  const filter = selection ?? slateTabs.find(([key]) => gamesByTab[key].length)?.[0] ?? "upcoming";
   const card = (game: Game) => data?.comparisons?.[game.id];
   const hasBackToBack = (game: Game) =>
     [card(game)?.away, card(game)?.home].some((side) =>
@@ -601,11 +566,8 @@ function Slate() {
     );
   const hasConfirmedStarter = (game: Game) =>
     [card(game)?.away, card(game)?.home].some((side) => side?.goalie.basis === "Confirmed");
-  const statusCount = (key: string) =>
-    playable.filter((g) => (key === "final" ? isFinal(g) : key === "started" ? isStarted(g) : isUpcoming(g))).length;
-  const matching = playable.filter(g => (!b2bOnly || hasBackToBack(g)) && (!confirmedOnly || hasConfirmedStarter(g)));
-  const started = [...matching.filter(isLive), ...matching.filter(isFinal)];
-  const filtered = filter === "started" ? started : matching.filter(filter === "final" ? isFinal : isUpcoming);
+  const matchesFilters = (g: Game) => (!b2bOnly || hasBackToBack(g)) && (!confirmedOnly || hasConfirmedStarter(g));
+  const filtered = gamesByTab[filter].filter(matchesFilters);
   const extraFilters = b2bOnly || confirmedOnly;
   const clearFilters = () => {
     setB2bOnly(false);
@@ -619,22 +581,21 @@ function Slate() {
   return (
     <>
       <div className="toolbar slate-toolbar">
-        <div className="segments" aria-label="Game status">
-          {[
-            ["upcoming", "Upcoming"],
-            ["started", "Started"],
-            ["final", "Final"],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              aria-pressed={filter === key}
-              className={filter === key ? "selected" : ""}
-              onClick={() => setFilter(key)}
-            >
-              {label}
-              <span className="count">{statusCount(key)}</span>
-            </button>
-          ))}
+        <div className="flag-toolbar">
+          <div className="segments" aria-label="Game status">
+            {slateTabs.map(([key, label]) => (
+              <button
+                key={key}
+                aria-pressed={filter === key}
+                className={filter === key ? "selected" : ""}
+                onClick={() => setFilter(key)}
+              >
+                {label}
+                <span className="count">{gamesByTab[key].length}</span>
+              </button>
+            ))}
+          </div>
+          {flags.controls}
         </div>
         <div className="toolbar-right">
           <div className="slate-filter-toggles" aria-label="Slate filters">
@@ -657,16 +618,17 @@ function Slate() {
               Confirmed starter
             </button>
           </div>
-          <div className="refresh-actions" role="group" aria-label="Refresh data">
-            <RefreshButton label="Stats" ariaLabel="Refresh games"
-              description="Reload games, scores, team stats and goalie context. Cached sources refresh when due."
-              onClick={refresh} busy={refreshing || loading} />
+          <RefreshMenu key={date} goalieDate={date} stats={{
+            ariaLabel: "Refresh games",
+            description: "Reload games, scores, team stats and goalie context. Cached sources refresh when due.",
+            busy: refreshing || loading, onClick: refresh,
+          }}>
             <MoneylineControls odds={odds} />
-          </div>
+          </RefreshMenu>
         </div>
       </div>
       {stale && <p className="score-warning warning" role="status">Score updates unavailable. Showing the last saved scores.</p>}
-      {filter === "upcoming" && <Scoreboard games={started} />}
+      {filter === "upcoming" && <Scoreboard games={[...gamesByTab.started, ...gamesByTab.final].filter(matchesFilters)} />}
       {loading ? (
         <Loading />
       ) : error || data?.error ? (
@@ -687,7 +649,7 @@ function Slate() {
           )}
         </StateMessage>
       ) : filtered.length === 0 ? (
-        <StateMessage title="No matching games">
+        <StateMessage title={filter === "started" && !gamesByTab.started.length ? "No live games" : "No matching games"}>
           {extraFilters && (
             <button className="text-button" onClick={clearFilters}>
               Clear filters
@@ -702,11 +664,7 @@ function Slate() {
               className="game-card"
               key={g.id}
             >
-              <div className="game-time">
-                <GameStatus game={g} />
-                <CardSignals game={g} comparison={data?.comparisons?.[g.id]} />
-                <ArrowRight size={16} className="card-arrow" />
-              </div>
+              <CardHeader game={g} signals={matchupFlags(g, card(g), flags.settings, moneylineMove(g, odds))} />
               <CardStats
                 game={g}
                 comparison={data?.comparisons?.[g.id]}
@@ -1245,6 +1203,7 @@ function Lineups({ side, props, gameId, date }: { side: Side; props: PropsState;
           <span className="eyebrow">{sections.length ? "LATEST PROJECTION" : "ROSTER ONLY"}</span>
         )}
       </div>
+      <Deployment key={side.team.abbrev+date} team={side.team.abbrev} date={date} />
       {sections.length ? (
         <>
           {side.lineup_source.status === "stale" && (
@@ -1411,7 +1370,7 @@ function Matchup() {
                   </span>
                 )}
                 <div className={`matchup-team ${side}`}>
-                  <Logo team={data.game[side]} large />
+                  <TeamLogo team={data.game[side]} large />
                   <div>
                     <div className="eyebrow">{side.toUpperCase()}</div>
                     <h1>{data.game[side].name}</h1>
@@ -1469,12 +1428,13 @@ function Matchup() {
                   Last 10
                 </button>
               </div>
-              <div className="refresh-actions" role="group" aria-label="Refresh data">
-                <RefreshButton label="Stats" ariaLabel="Refresh matchup"
-                  description="Reload matchup stats, lines, injuries and goalie context. Cached sources refresh when due."
-                  busy={refreshing} onClick={refresh} />
+              <RefreshMenu key={data.game.date} goalieDate={data.game.date} stats={{
+                ariaLabel: "Refresh matchup",
+                description: "Reload matchup stats, lines, injuries and goalie context. Cached sources refresh when due.",
+                busy: refreshing, onClick: refresh,
+              }}>
                 {tab === "lineups" && <PropsRefreshButton state={props} gameId={data.game.id} />}
-              </div>
+              </RefreshMenu>
             </div>
           </div>
           <div className="data-context">
@@ -1490,6 +1450,7 @@ function Matchup() {
           </div>
           {tab === "comparison" ? (
             <>
+              <BookMovement key={data.game.id} game={data.game} />
               <div className="two-columns stats-columns">
                 <Comparison data={data} />
                 <Comparison data={data} advanced />
@@ -1537,6 +1498,20 @@ function Matchup() {
   );
 }
 
+function TeamsPage() {
+  const [params] = useSearchParams();
+  return params.get("view") === "market" ? <ClosingLinesPage league /> : <StanleyCup />;
+}
+
+function ClosingLinesPage({ league = false }: { league?: boolean }) {
+  const [params] = useSearchParams();
+  const season = params.get("season");
+  const { data, error, refresh } = useData<ClosingLinesData>("/api/closing-lines" + (season && /^\d{8}$/.test(season) ? "?season=" + season : ""));
+  if (error) return <StateMessage title="Closing lines unavailable" detail={error} retry={refresh} />;
+  if (!data) return <Loading />;
+  return <ClosingLines data={data} league={league} />;
+}
+
 function DashboardNav() {
   const location = useLocation();
   const [params] = useSearchParams();
@@ -1581,6 +1556,12 @@ function DashboardNav() {
       >
         Teams
       </Link>
+      <Link
+        to={`/closing-lines?date=${date}`}
+        aria-current={location.pathname === "/closing-lines" ? "page" : undefined}
+      >
+        Closing Lines
+      </Link>
     </nav>
   );
 }
@@ -1616,7 +1597,8 @@ function App() {
           <Route path="/players" element={<Players />} />
           <Route path="/goalies" element={<Goalies />} />
           <Route path="/streaks" element={<Streaks />} />
-          <Route path="/stanley-cup" element={<StanleyCup />} />
+          <Route path="/stanley-cup" element={<TeamsPage />} />
+          <Route path="/closing-lines" element={<ClosingLinesPage />} />
           <Route
             path="/first-period"
             element={<FirstPeriod />}

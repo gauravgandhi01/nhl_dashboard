@@ -42,8 +42,11 @@ test("goalies default to every roster goalie and sort save percentage and goals-
     await expect(page.getByRole("button", { name: "Zero Games" })).toHaveCount(0);
     const nameLines = await page.locator(".player-name span").first().evaluate((el) => el.getClientRects().length);
     expect(nameLines).toBe(1);
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(page.getByRole("button", { name: /odds/i })).toHaveCount(0);
     await expect(page.getByLabel("Refresh goalies")).toBeVisible();
+    await expect(page.getByRole("button", { name: /starting goalies from Daily Faceoff/ })).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("columnheader", { name: "SV%", exact: true })).toHaveAttribute("aria-sort", "descending");
     await expect(page.locator("tbody tr").first()).toContainText("Ukko-Pekka Luukkonen (6-3-1)");
     await expect(page.getByRole("columnheader", { name: "GS", exact: true })).toHaveCount(0);
@@ -61,7 +64,7 @@ test("goalies default to every roster goalie and sort save percentage and goals-
     await expect(page.getByRole("button", { name: "Backup Goalie" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Second Goalie" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Ukko-Pekka Luukkonen" })).toBeVisible();
-    await expect(page.getByText("Confirmed")).toBeVisible();
+    await expect(page.getByTitle("Reported starter status: Confirmed")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   }
 });

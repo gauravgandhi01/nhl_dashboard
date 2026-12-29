@@ -135,3 +135,216 @@ def test_cache_and_failure_isolation(tmp_path, monkeypatch, mode):
         assert 'TEST_SECRET' not in '\n'.join(store.db.iterdump())
         await store.close()
     asyncio.run(run())
+
+
+def test_last_pregame_markets_survive_later_refreshes(tmp_path, monkeypatch):
+    monkeypatch.setattr(moneyline_module, 'odds_configured', lambda: True)
+
+    async def run():
+        store = Store(tmp_path / 'test.sqlite3')
+        date = '2026-11-01'
+        game, event = fixture()
+        other = {**game, 'id': 2026020002, 'awayTeam': {'abbrev': 'TOR'}}
+        slate, events = [game], [event]
+        calls = []
+
+        class Providers:
+            async def nhl(self, *_):
+                return Feed({'games': slate}, 'NHL', 'safe')
+
+        async def request(*_):
+            calls.append(1)
+            return events
+
+        providers = Providers()
+        providers.store = store
+        service = Moneylines(providers)
+        monkeypatch.setattr(service.client, 'request', request)
+        gid = str(game['id'])
+        other_id = str(other['id'])
+
+        # Simulate an existing database without stored pregame snapshots.
+        old = {'prices': {gid: moneyline_prices(event, game)},
+               'totals': {gid: moneyline_module.total_price(event)}}
+        store.db.execute('INSERT INTO moneyline_odds VALUES(?,?,?,?,NULL)',
+                         (date, json.dumps(old), time.time(), 0))
+        store.db.commit()
+
+        book = event['bookmakers'][0]
+        market, _ = book['markets']
+        market['outcomes'][1]['price'] = 125
+        book['markets'] = [market]
+        updated = await service.refresh(date, force=True)
+        assert updated['prices'][gid][0]['away'] == 125
+        assert updated['totals'] == {}
+        assert updated['pregame']['totals'][gid]['total'] == 6.5
+
+        game['gameState'] = 'LIVE'
+        slate.append(other)
+        events.append({**event, 'id': 'abcd456', 'away_team': 'Toronto Maple Leafs',
+                       'bookmakers': [{**book, 'markets': [{**market, 'outcomes': [
+                           market['outcomes'][0], {'name': 'Toronto Maple Leafs', 'price': 110},
+                       ]}]}]})
+        market['outcomes'][1]['price'] = 180
+        store.db.execute('UPDATE moneyline_odds SET attempted=0')
+        store.db.commit()
+        refreshed = await service.refresh(date, force=True)
+        assert set(refreshed['prices']) == {other_id}
+        assert refreshed['pregame']['prices'][gid][0]['away'] == 125
+        assert refreshed['pregame']['totals'][gid]['total'] == 6.5
+
+        other['gameState'] = 'OFF'
+        store.db.execute('UPDATE moneyline_odds SET attempted=0')
+        store.db.commit()
+        ended = await service.refresh(date, force=True)
+        assert ended['prices'] == {}
+        assert ended['pregame'] == refreshed['pregame']
+        assert Moneylines(providers).cached(date)['pregame'] == refreshed['pregame']
+        assert len(calls) == 2
+        await store.close()
+
+    asyncio.run(run())
+
+
+def test_current_and_last_pregame_cache_omit_only_removed_quotes(tmp_path):
+    async def run():
+        from types import SimpleNamespace
+        store = Store(tmp_path / 'cache.sqlite3')
+        service = Moneylines(SimpleNamespace(store=store))
+        date = '2026-12-20'
+        moneyline = {'bookmaker': 'best', 'name': 'Best available', 'away': 125, 'home': -130,
+                     'away_bookmaker': 'ballybet', 'away_name': 'Bally Bet', 'home_bookmaker': 'pinnacle'}
+        total = {'total': 6.5, 'over': 105, 'under': -115,
+                 'over_bookmaker': 'fanatics', 'under_bookmaker': 'mybookieag', 'under_name': 'MyBookie.ag'}
+        snapshot = {'prices': {'1': [moneyline]}, 'totals': {'1': total}}
+        service.save_snapshot(date, snapshot, time.time(), time.time())
+        data = service.cached(date)
+        for markets in [data, data['pregame']]:
+            assert markets['prices']['1'] == [
+                {'bookmaker': 'best', 'name': 'Best available', 'home': -130, 'home_bookmaker': 'pinnacle'}]
+            assert markets['totals']['1'] == {'total': 6.5, 'over': 105, 'over_bookmaker': 'fanatics'}
+        await store.close()
+
+    asyncio.run(run())
+
+
+def test_sharp_history_uses_same_book_quotes_and_skips_repeated_prices(tmp_path, monkeypatch):
+    monkeypatch.setattr(moneyline_module, 'odds_configured', lambda: True)
+
+    async def run():
+        store = Store(tmp_path / 'movement.sqlite3')
+        game, event = fixture()
+        gid = game['id']
+        date = '2026-12-28'
+        retail = event['bookmakers'][0]
+        _, totals = retail['markets']
+        away = {'name': 'Chicago Blackhawks', 'price': 115}
+        home = {'name': 'Florida Panthers', 'price': -130}
+        event['bookmakers'].extend([
+            {'key': 'pinnacle', 'title': 'Pinnacle',
+             'markets': [{'key': 'h2h', 'outcomes': [away, home]}]},
+            {'key': 'novig', 'title': 'Novig', 'markets': [totals]},
+        ])
+        calls = []
+
+        class Providers:
+            async def nhl(self, *_):
+                return Feed({'games': [game]}, 'NHL', 'safe')
+
+        async def request(*args):
+            calls.append(args)
+            return [event]
+
+        p = Providers()
+        p.store = store
+        service = Moneylines(p)
+        monkeypatch.setattr(service.client, 'request', request)
+        for price in (115, 115, 112, 115):
+            away['price'] = price
+            store.db.execute('UPDATE moneyline_odds SET attempted=0')
+            store.db.commit()
+            result = await service.refresh(date, force=True)
+            best = result['prices'][str(gid)][0]
+            assert (best['away_name'], best['home_name']) == ('FanDuel', 'Pinnacle')
+            retail['markets'][0]['outcomes'][1]['price'] += 1
+
+        game['gameState'] = 'LIVE'
+        store.db.execute('UPDATE moneyline_odds SET attempted=0')
+        store.db.commit()
+        await service.refresh(date, force=True)
+        books = service.history(gid)
+        assert [b['key'] for b in books] == ['pinnacle', 'novig']
+        lines = books[0]['observations']
+        assert [q['away'] for q in lines] == [115, 112, 115]
+        assert lines[0]['last_at'] > lines[0]['at']
+        assert all(q['home'] == -130 and q['total'] is None for q in lines)
+        [total] = books[1]['observations']
+        assert total['total'] == 6.5 and total['over'] == -110 and total['away'] is None
+        assert store.db.execute('SELECT count(*) FROM moneyline_movement').fetchone()[0] == 4
+        assert len(calls) == 4
+        monkeypatch.setattr(moneyline_module, 'movement_bookmakers', lambda: ['novig'])
+        assert service.history(gid) == [books[1]]
+        assert service.history(gid + 1) == []
+        await store.close()
+
+    asyncio.run(run())
+
+
+def test_openers_only_compare_verified_prices_from_the_same_book(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from backend.openers import load_openers
+    from backend.puckapi import PuckMarkets
+
+    monkeypatch.setenv('PUCKAPI_API_KEY', 'test-only')
+    game_id = 2026020622
+    day = '2026-12-28'
+    quote = dict(bookmaker='pinnacle', name='Pinnacle', away=145, home=-160)
+    first = dict(bookmaker='pinnacle', snapshotType='first', mlAway=136, mlHome=-151,
+                 capturedAt='2026-12-28T14:05:00Z', is_pregame=True)
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        assert json.loads(request.content) == {'game_id': str(game_id)}
+        return httpx.Response(200, json={'data': dict(
+            game_id=str(game_id), game_date=day, starts_at='2026-12-29T00:00:00Z',
+            odds=[first, dict(first, snapshotType='opening', mlAway=127),
+                  dict(first, bookmaker='novig', mlHome=None),
+                  dict(first, bookmaker='fanduel'), dict(first, bookmaker='betonlineag', is_pregame=False)])})
+
+    async def run():
+        class Providers:
+            pass
+
+        store = Store(tmp_path / 'openers.db')
+        await store.client.aclose()
+        store.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        p = Providers()
+        p.store = store
+        service = Moneylines(p)
+        tracker = PuckMarkets(store)
+        stamp = datetime.fromisoformat('2026-12-28T17:00:00+00:00').timestamp()
+        service.save_snapshot(day, {}, stamp, stamp, [(game_id, quote)])
+        baseline = {'source': 'first', 'away': 145, 'home': -160}
+        assert service.cached(day)['pinnacle_openers'] == {str(game_id): baseline}
+        latest = dict(quote, away=148, home=-165)
+        service.save_snapshot(day, {}, stamp+60, stamp+60, [(game_id, latest)])
+        assert service.cached(day)['pinnacle_openers'] == {str(game_id): baseline}
+        assert not calls
+        with pytest.raises(HTTPException) as err:
+            await load_openers(tracker, game_id+1)
+        assert err.value.status_code == 404
+        await asyncio.gather(load_openers(tracker, game_id), load_openers(tracker, game_id))
+        assert len(calls) == 1
+        verified = {'source': 'open', 'away': 136, 'home': -151}
+        assert service.cached(day)['pinnacle_openers'] == {str(game_id): verified}
+        body = store.db.execute('SELECT body FROM moneyline_openers').fetchone()[0]
+        assert list(json.loads(body)) == ['pinnacle']
+        assert service.history(game_id)[0]['opener']['home'] == -151
+        # A Novig-only refresh preserves Pinnacle's opener and supplies no substitute for the second game.
+        novig = dict(quote, bookmaker='novig', name='Novig')
+        service.save_snapshot(day, {}, stamp+120, stamp+120, [(game_id, novig), (game_id+1, novig)])
+        assert service.cached(day)['pinnacle_openers'] == {str(game_id): verified}
+        await store.close()
+
+    asyncio.run(run())

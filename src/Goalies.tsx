@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowDown, ArrowUp, ChevronRight, RefreshCw, Search } from "lucide-react";
-import { RefreshButton } from "./RefreshButton";
+import { RefreshMenu } from "./RefreshButton";
 import { todayEt } from "./dates";
 import { buildGoaliePeers, goalieCellFormat } from "./playerFormatting";
 import type { Source, Stats } from "./types";
@@ -140,11 +140,11 @@ export function Goalies() {
             <option value="all">All teams</option>
             {teams.map((t) => <option key={t}>{t}</option>)}
           </select>
-          <div className="refresh-actions" role="group" aria-label="Refresh data">
-            <RefreshButton label="Stats" ariaLabel="Refresh goalies"
-              description="Reload goalie stats and rosters for this date. Cached sources refresh when due."
-              busy={busy} onClick={() => setRevision((r) => r + 1)} />
-          </div>
+          <RefreshMenu key={date} goalieDate={date} stats={{
+            ariaLabel: "Refresh goalies",
+            description: "Reload goalie stats and rosters for this date. Cached sources refresh when due.",
+            busy, onClick: () => setRevision((r) => r + 1),
+          }} />
         </div>
       </div>
       {!data && !error ? (

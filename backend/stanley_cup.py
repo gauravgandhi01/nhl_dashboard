@@ -6,11 +6,13 @@ import time
 from datetime import datetime, timezone
 
 from .odds_client import OddsError, odds_client
+from .odds_config import OBSERVED_BOOKMAKERS
 from .providers import ALIASES, Providers, TEAM_NAMES
 from .service import display_name, latest_sources
 from .stats import advanced_summary, card_team_stats, normalized_name, number
 
-BOOKMAKER = 'fanduel'
+BOOKMAKERS = ('fanduel', 'pinnacle')
+CACHE_ID = 'fanduel'
 CACHE_TTL = 3600
 
 
@@ -38,7 +40,7 @@ class StanleyCup:
 
     def cached_odds(self):
         row = self.p.store.db.execute(
-            'SELECT body,fetched FROM stanley_cup_odds WHERE id=?', ('fanduel',)
+            'SELECT body,fetched FROM stanley_cup_odds WHERE id=?', (CACHE_ID,)
         ).fetchone()
         if not row:
             return {}, None, 'empty'
@@ -52,37 +54,44 @@ class StanleyCup:
 
     async def fetch_odds(self):
         async with self.lock:
-            row = self.p.store.db.execute('SELECT attempted FROM stanley_cup_odds WHERE id=?', ('fanduel',)).fetchone()
+            row = self.p.store.db.execute('SELECT attempted FROM stanley_cup_odds WHERE id=?', (CACHE_ID,)).fetchone()
             if row and time.time() - row[0] < 600:
                 return self.cached_odds()
             self.p.store.db.execute("""INSERT INTO stanley_cup_odds VALUES(?,NULL,0,?)
-                ON CONFLICT(id) DO UPDATE SET attempted=excluded.attempted""", ('fanduel', time.time()))
+                ON CONFLICT(id) DO UPDATE SET attempted=excluded.attempted""", (CACHE_ID, time.time()))
             self.p.store.db.commit()
             data = await self.client.request('/odds/', {'markets': 'outrights',
-                'bookmakers': BOOKMAKER, 'oddsFormat': 'american'}, sport='icehockey_nhl_championship_winner')
+                'bookmakers': ','.join(BOOKMAKERS), 'oddsFormat': 'american'}, sport='icehockey_nhl_championship_winner')
             prices = {}
             for event in data if isinstance(data, list) else []:
                 for book in event.get('bookmakers', []):
-                    if book.get('key') != BOOKMAKER:
+                    key = book.get('key')
+                    if key not in BOOKMAKERS:
                         continue
                     for market in book.get('markets', []):
                         if market.get('key') != 'outrights':
                             continue
                         for outcome in market.get('outcomes', []):
                             name = outcome.get('name')
-                            price = american(outcome.get('price'))
-                            if name and price:
-                                prices[normalized_name(name)] = {
-                                    'team': name,
-                                    'odds': price,
-                                    'price': outcome.get('price'),
-                                    'updated_at': market.get('last_update') or book.get('last_update'),
-                                }
+                            price = number(outcome.get('price'))
+                            if not name or price is None or abs(price) < 100 or not price.is_integer():
+                                continue
+                            team = normalized_name(name)
+                            if team in prices and prices[team]['price'] >= price:
+                                continue
+                            prices[team] = {
+                                'team': name,
+                                'odds': american(price),
+                                'price': int(price),
+                                'bookmaker': key,
+                                'book': book.get('title') or OBSERVED_BOOKMAKERS[key],
+                                'updated_at': market.get('last_update') or book.get('last_update'),
+                            }
             if prices:
                 now = time.time()
                 self.p.store.db.execute(
                     'INSERT OR REPLACE INTO stanley_cup_odds VALUES(?,?,?,?)',
-                    ('fanduel', json.dumps(prices), now, now),
+                    (CACHE_ID, json.dumps(prices), now, now),
                 )
                 self.p.store.db.commit()
                 return prices, datetime.fromtimestamp(now, timezone.utc).isoformat(), 'fresh'
@@ -143,13 +152,15 @@ class StanleyCup:
                 'odds': price.get('odds'),
                 'odds_price': price.get('price'),
                 'odds_updated_at': price.get('updated_at'),
+                'odds_bookmaker': (price.get('bookmaker') or CACHE_ID) if price else None,
+                'odds_book': (price.get('book') or OBSERVED_BOOKMAKERS[CACHE_ID]) if price else None,
             })
         rows.sort(key=lambda r: (-(r['points'] or 0), -(r['wins'] or 0), r['name']))
         return {
             'teams': rows,
             'odds_status': status,
             'odds_fetched_at': fetched,
-            'bookmaker': 'FanDuel',
+            'bookmaker': ' / '.join(sorted({r['odds_book'] for r in rows if r['odds_book']})),
             'error': error,
             'sources': latest_sources([feed for feed in [standings, summary, mp_teams] if feed is not None]),
         }

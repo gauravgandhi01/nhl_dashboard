@@ -67,3 +67,38 @@ def test_future_selected_game_and_incomplete_scores_not_in_streak():
     assert 'losing_streak' in ids(matchup_signals(TARGET, 1, rows + [TARGET, game(21)]))
     rows[-1]['homeTeam']['score'] = None
     assert matchup_signals(TARGET, 1, rows) == []
+
+
+def test_flag_context_preserves_missing_stats_and_excludes_future_or_invalid_games():
+    from backend.signals import flag_context
+
+    rows = [game(21), TARGET, game(19, gameOutcome={'lastPeriodType': 'SO'}),
+            game(18, gameScheduleState='PPD'), game(17, gameState='FUT'),
+            game(16, False), game(15, gameScheduleState='CNCL'),
+            game(14, season=20252026), game(13, gameType=1), game(16, False)]
+    expected = {(1, 16): {'xGoalsFor': '2.1', 'xGoalsAgainst': '3.2'},
+                (2, 19): {'xGoalsFor': 7, 'xGoalsAgainst': 2}}
+    c = flag_context(TARGET, 1, rows, expected, {(1, 19): 32, (2, 16): 30})
+    assert c['nights'] == [1, 3, 4]
+    assert c['road'] == 0 and c['overtime'] == 'SO'
+    assert c['results'] == [
+        dict(win=1, gf=2, shots=32, xgf=None, xga=None),
+        dict(win=0, gf=1, shots=None, xgf=2.1, xga=3.2)]
+    away = flag_context(TARGET, 2, rows, expected, {})
+    assert away['road'] == 4 and away['results'][0]['gf'] == 1
+    assert away['results'][0]['xgf'] == 7
+    assert flag_context(TARGET, 2, [], {}, {}) is None
+    assert flag_context({**TARGET, 'gameScheduleState': 'CNCL'}, 1, rows, {}, {}) is None
+
+
+def test_flag_inputs_do_not_use_stale_schedules_or_unplayed_overtime():
+    import asyncio
+    from backend.cache import Feed
+    from backend.service import card_flags
+
+    schedule = {'games': [game(19, gameState='PRE', gameOutcome={'lastPeriodType': 'OT'})]}
+    schedules = {1: Feed(schedule, 'NHL', '', stale=True), 2: Feed(schedule, 'NHL', '')}
+    data = asyncio.run(card_flags(None, [TARGET], TARGET['season'], [], schedules))
+    assert data[TARGET['id'], 1] == {'signals': [], 'flag_context': None}
+    ctx = data[TARGET['id'], 2]['flag_context']
+    assert ctx['nights'] == [1] and ctx['overtime'] is None and ctx['results'] == []

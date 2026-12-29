@@ -12,12 +12,12 @@ function fixture(): BoardData {
             "player_shots_on_goal",
             2.5,
             [
-              ["dk", "over", price, price, false],
-              ["dk", "under", -110, -110, false],
+              ["novig", "over", price, price, false],
+              ["novig", "under", -110, -110, false],
               ["fd", "over", 120, 120, true],
             ],
           ],
-          ["player_shots_on_goal_alternate", 3.5, [["dk", "over", 200, 200, false]]],
+          ["player_shots_on_goal_alternate", 3.5, [["novig", "over", 200, 200, false]]],
         ],
         anytime: [["player_goal_scorer_anytime", null, [["fd", "yes", 135, 135, false]]]],
         goals: [
@@ -25,8 +25,8 @@ function fixture(): BoardData {
             "player_goals",
             0.5,
             [
-              ["dk", "over", 150, 150, false],
-              ["dk", "under", -200, -200, false],
+              ["novig", "over", 150, 150, false],
+              ["novig", "under", -200, -200, false],
             ],
           ],
         ],
@@ -35,7 +35,7 @@ function fixture(): BoardData {
             "player_points",
             1,
             [
-              ["dk", "over", 150, 150, false],
+              ["novig", "over", 150, 150, false],
               ["fd", "under", -200, -200, false],
             ],
           ],
@@ -49,8 +49,9 @@ function fixture(): BoardData {
     error: null,
     configured: true,
     manual_refresh_enabled: true,
-    max_credits_per_game: 9,
-    books: { fd: "FanDuel", dk: "DraftKings" },
+    max_credits_per_game: 7,
+    movement_books: ["novig"],
+    books: { fd: "FanDuel", novig: "Novig" },
     ranks: {},
     players: {
       "18": {
@@ -60,7 +61,8 @@ function fixture(): BoardData {
         position: "C",
         log_at: null,
         needs_log: false,
-        log: { shots: [4, 2, 0, 3, 3, null], points: [1, 0, 2, 1, null], goals: [1, 0, 0], assists: [] },
+        log: { shots: [4, 2, 0, 3, 3, null], shot_attempts: [9, 3, 0, null, 8, 4],
+          points: [1, 0, 2, 1, null], goals: [1, 0, 0], assists: [] },
       },
     },
     games: {
@@ -91,7 +93,7 @@ test("movement stays on the same side, line and selected book", () => {
   expect(shots.last10).toMatchObject({ hits: 3, n: 5, rate: 60 });
   expect(alt.change).toBe(0);
   expect(alt.fair.value).toBeNull();
-  expect(buildRows(data, "shots", "over", "fd")[0].change).toBe(0);
+  expect(buildRows(data, "shots", "over", "fd")[0].change).toBeNull();
   expect(buildRows(data, "shots", "under", "fd")).toHaveLength(0);
   const goals = buildRows(data, "scorer", "over", "");
   expect(goals).toHaveLength(1);
@@ -101,10 +103,42 @@ test("movement stays on the same side, line and selected book", () => {
   expect(points.fair.value).toBeNull();
   expect(points.last5).toMatchObject({ hits: 1, n: 2, push: 2, rate: 50 });
   const frames = data.games["123"].frames;
+  frames.at(-1)!.prices["18"].shots[0][2][2][4] = false;
+  const [retailBest] = buildRows(data, "shots", "over", "");
+  expect(retailBest.quote.book).toBe("FanDuel");
+  expect(retailBest.movementBook).toBe("Novig");
+  expect(retailBest.change).toBeCloseTo(shots.change!);
   for (const frame of frames.slice(0, 2)) frame.prices["18"].shots[0][1] = 1.5;
   const [moved] = buildRows(data, "shots", "over", "");
   expect(moved.firstPoint).toBe(1.5);
   expect(moved.change).toBeNull();
+});
+
+test("the minimum applies to either side, every book, alternates and historical prices", () => {
+  const data = fixture();
+  const game = data.games["123"];
+  game.eligible = false;
+  const frames = game.frames;
+  frames[0].prices["18"].shots[0][2][0] = ["novig", "over", -1600, -1600, false];
+  const latest = frames.at(-1)!.prices["18"];
+  latest.shots[0][2] = [
+    ["novig", "over", -1500, -1500, false],
+    ["novig", "under", -1501, -1501, false],
+    ["fd", "over", -1450, -1510, false],
+  ];
+  latest.shots[1][2] = [["novig", "over", -2000, -2000, false]];
+  const rows = buildRows(data, "shots", "over", "");
+  expect(rows).toHaveLength(1);
+  expect(rows[0].quote.price).toBe(-1500);
+  expect(rows[0].under).toBeFalsy();
+  expect(rows[0].fair.n).toBe(0);
+  expect(rows[0].offers.map((offer) => offer.book)).toEqual(["novig"]);
+  expect(rows[0].observations.map((o) => o.quote.price)).toEqual([100, -1500]);
+  expect(buildRows(data, "shots", "over", "fd")).toHaveLength(0);
+  expect(buildRows(data, "shots", "under", "")).toHaveLength(0);
+  latest.goals[0][2] = [["novig", "over", -1700, -1700, false]];
+  latest.anytime[0][2] = [["fd", "yes", 1600, 1600, true]];
+  expect(buildRows(data, "scorer", "over", "")[0].quote.price).toBe(1600);
 });
 
 for (const width of [1440, 375]) {
@@ -125,7 +159,33 @@ for (const width of [1440, 375]) {
     );
     const row = page.locator(".pb-row").first();
     await expect(row).toContainText("+6.9 pp");
+    await expect(row.locator("td")).toHaveCount(11);
+    const probabilities = row.locator(".pb-probabilities");
+    await expect(probabilities.locator("span")).toHaveText("54.5%");
+    await expect(probabilities.locator("small")).toHaveText("51.0%");
+    await expect(probabilities.locator("small")).toHaveAttribute("title", /1 paired book/);
+    if (width === 1440) {
+      const header = page.locator("th.pb-probabilities");
+      for (const name of ["Implied", "No-vig"]) {
+        await header.getByRole("button", { name, exact: true }).click();
+        await expect(header).toHaveAttribute("aria-sort", "descending");
+        await expect(header.locator(".pb-sorted")).toHaveText(name);
+      }
+    } else {
+      await page.getByLabel("Sort props").selectOption("implied");
+      await page.getByLabel("Sort props").selectOption("fair");
+      await expect(probabilities).toHaveAttribute("data-label", "Implied / No-vig");
+    }
     await row.click();
+    await expect(page.locator(".pb-open td")).toHaveAttribute("colspan", "11");
+    const log = page.locator(".pb-log");
+    await expect(log.locator("b")).toHaveText(["4", "2", "0", "3", "3", "–"]);
+    await expect(log.locator("b + .pb-attempts")).toHaveText(["9", "3", "0", "–", "8", "4"]);
+    await expect(log.locator("b").nth(1)).toHaveClass("miss");
+    const sog = (await log.locator("b").first().boundingBox())!;
+    const attempts = (await log.locator(".pb-attempts").first().boundingBox())!;
+    expect(attempts.y).toBeGreaterThanOrEqual(sog.y + sog.height);
+    expect(attempts.x).toBe(sog.x);
     await expect(page.locator(".pb-observation")).toHaveCount(3);
     await expect(page.locator(".pb-chart")).toBeVisible();
     await expect(page.locator(".pb-detail")).toContainText("Previous");
@@ -134,6 +194,7 @@ for (const width of [1440, 375]) {
     await page.getByLabel("Search player, team or opponent").fill("alex");
     await page.getByLabel("Line", { exact: true }).selectOption("all");
     await expect(page.locator(".pb-row")).toHaveCount(2);
+    await expect(page.locator(".pb-row").last().locator(".pb-probabilities small")).toHaveText("—");
     await page.getByRole("button", { name: "Under", exact: true }).first().click();
     await expect(row).toContainText("40%");
     await page.getByLabel("Sportsbook", { exact: true }).selectOption("fd");
@@ -141,9 +202,13 @@ for (const width of [1440, 375]) {
     await page.getByRole("button", { name: "Reset filters" }).click();
     await page.getByRole("button", { name: "Goals", exact: true }).click();
     await expect(row).toContainText("-200");
+    await row.click();
+    await expect(log).toBeVisible();
+    await expect(log.locator(".pb-attempts")).toHaveCount(0);
     await page.getByLabel("Game", { exact: true }).selectOption("123");
     expect(requests).toEqual(["GET /api/props?date=" + date]);
-    await page.locator(".pb-actions button").last().click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh game odds · ≤7 credits" }).click();
     await expect.poll(() => requests.length).toBe(3);
     expect(requests[1]).toBe("POST /api/player-props/refresh?date=" + date + "&game_id=123");
     await page.reload();
@@ -154,3 +219,95 @@ for (const width of [1440, 375]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("actual deployment loads on demand and displays the selected skater",async({page})=>{
+  const methods:string[]=[];
+  await page.route("**/api/props?*",route=>route.fulfill({json:fixture()}));
+  await page.route("**/api/deployment/BOS?*",route=>{
+    methods.push(route.request().method());
+    const report = {
+      games:[{game_date:"2099-12-17",opponent:"TOR"}],
+      players:[{player_id:18,name:"Álex Player",games:1,toi_per_game_seconds:1130,power_play_share_pct:62.5,shorthanded_share_pct:7}],
+      forward_lines:[{players:[{name:"Álex Player",player_id:18},{name:"Linemate",player_id:20}],games:1,seconds:401,share_pct:20,xgf:1,xga:0,xgf_pct:100}]
+    };
+    return route.fulfill({json:{enabled:true,cutoff:date,remaining:11,report:methods.includes("POST")?report:null}});
+  });
+  await page.setViewportSize({width:375,height:800});
+  await page.goto("/props?date="+date);
+  await page.locator(".pb-row").first().click();
+  await page.getByText("BOS deployment",{exact:false}).click();
+  const load = page.getByRole("button",{name:/Load BOS/});
+  await expect(load).toContainText("10 credits");
+  expect(methods).toEqual(["GET"]);
+  await load.click();
+  const panel=page.locator(".puck-panel");
+  await expect(panel).toContainText("62.5%");
+  await panel.getByLabel("Usage").selectOption("forward_lines");
+  await expect(panel).toContainText("Linemate");
+  expect(methods).toEqual(["GET","POST"]);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test("opponent rank beside the logo grades defense consistently for both prop sides", async ({ page }) => {
+  const data = fixture();
+  const teams = ["TOR", "NYR", "MTL", "DET", "PIT", "OTT"];
+  const ranks = [1, 7, 16, 26, 32, null];
+  const bands = ["rank-bad", "rank-poor", "neutral", "rank-good", "rank-elite", "neutral"];
+  const template = data.games[123];
+  ranks.forEach((rank, i) => {
+    const game_id = 123 + i;
+    data.games[game_id] = {
+      ...template, game_id,
+      ...(i % 2 ? { home: teams[i], home_id: 2 + i, away: "BOS", away_id: 1 }
+        : { away: teams[i], away_id: 2 + i }),
+    };
+    if (rank) data.ranks[2 + i] = { shots: { rank, eligible: 32 }, goals: { rank: 33 - rank, eligible: 32 } };
+  });
+  data.players[18].log!.opponents = ["NYR"];
+  await page.route("**/api/props?*", route => route.fulfill({ json: data }));
+  await page.route("https://assets.nhle.com/**", route => route.request().url().includes("OTT_")
+    ? route.abort()
+    : route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
+  await page.goto("/props?date=" + date);
+  const rows = page.locator(".pb-row");
+  const first = rows.first();
+  const rank = first.locator(".pb-game + .pb-rank");
+  await expect(page.locator(".pb-table th").nth(1)).toHaveText("Opp.");
+  await expect(page.locator(".pb-table th").nth(2)).toHaveText("Opp. rank");
+  await expect(first.locator(".pb-name img")).toHaveAttribute("alt", "BOS");
+  await expect(first.locator(".pb-game img")).toHaveAttribute("alt", "TOR");
+  await expect(rows.nth(1).locator(".pb-game")).toContainText("@");
+  await expect(rows.last().locator(".pb-game .fallback")).toHaveText("OTT");
+  await expect(rank).toHaveText("#1SA/G");
+  await expect(rank).toHaveAttribute("title", /#1 of 32 in shots allowed.*Weak defense/);
+  await expect(rows.last().locator(".pb-rank-badge")).toHaveText("—");
+  const colors = () => rows.locator(".pb-rank-badge").evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor));
+  for (const [i, band] of bands.entries()) {
+    await expect(rows.nth(i).locator(".pb-rank-badge")).toHaveClass("pb-rank-badge " + band);
+  }
+  const over = await colors();
+  expect(new Set(over).size).toBe(5);
+  expect(over[0]).toBe("rgb(74, 43, 43)");
+  expect(over[4]).toBe("rgb(36, 68, 56)");
+  await page.getByRole("button", { name: "Under", exact: true }).first().click();
+  await expect(rank).toHaveText("#1SA/G");
+  await expect(rank).toHaveAttribute("title", /Weak defense/);
+  expect(await colors()).toEqual(over);
+  await page.getByRole("button", { name: "Points", exact: true }).click();
+  await expect(rank).toHaveText("#32GA/G");
+  await expect(rank).toHaveAttribute("title", /Strong defense/);
+  expect(await colors()).toEqual([over[4], over[3], over[2], over[1], over[0], over[5]]);
+  await page.getByRole("button", { name: "Opp. rank", exact: true }).click();
+  await expect(rank).toHaveText("#1GA/G");
+  await expect(rows.last().locator(".pb-rank-badge")).toHaveText("—");
+  await page.getByLabel("Search player, team or opponent").fill("TOR");
+  await expect(rows).toHaveCount(1);
+  await page.setViewportSize({ width: 320, height: 800 });
+  const oppBox = (await first.locator(".pb-game").boundingBox())!;
+  const rankBox = (await rank.boundingBox())!;
+  expect(rankBox.x).toBeGreaterThan(oppBox.x);
+  expect(rankBox.y).toBe(oppBox.y);
+  await first.locator(".pb-name button[aria-expanded]").click();
+  await expect(page.locator(".pb-log img").first()).toHaveAttribute("alt", "NYR");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

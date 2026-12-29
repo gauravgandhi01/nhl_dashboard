@@ -24,9 +24,10 @@ game keeps the empty state and, when known, a button to the next date that has
 one. `next_date` comes from the NHL schedule week, skipping postponed-only days
 and looking at most four weeks ahead. A failed schedule read leaves the button off.
 
-During the slate, expand a live or final score above Upcoming to see each goal
-in order, with assists in parentheses. Started and Final cards show the same
-summary inline. When no upcoming games remain, the page opens on Started.
+The scoreboard above Upcoming shows compact live and final scores. Started
+shows live games, and Final shows completed games. Both list goals in scoring
+order with assists. Once the last upcoming game starts, the default tab is
+Started while games are live and Final once they are complete.
 Shootouts count toward the official score but do not add player goals.
 The visible home page checks the NHL score feed every 20 seconds during live
 play and every minute while waiting for today's games or final confirmation.
@@ -125,9 +126,44 @@ missing values stay neutral. L5 excludes preseason and unfinished games
 and runs oldest to newest, with up to five results from the displayed season.
 Older results are dimmer. The rightmost result is the most recent.
 
-Matchup flags are team-specific and show their reason on hover/focus:
+### Matchup flags
+
+The main and First Period cards share compact headers. Hover, tap or focus a
+flag for the team and evidence. At most three badges appear. With more than
+three flags the first two stay visible. Hover over or focus **+N** to preview
+every flag and its details. Click, tap or press Enter to keep the list open.
+Moneyline movement and regression flags get priority.
+
+Open **Flags** on either slate to change thresholds and turn individual rules
+on or off. **Apply flags** saves these preferences in the current browser.
+**Reset defaults** restores the values in the editor. These full-game indicators
+are separate from first-period forecasts and use no paid odds requests.
+
+- **Results vs. expected goals** flags a 5v5 expected-goal share of at least
+  55% with at most 40% wins over the last ten regular-season games, or at most
+  45% with at least 60% wins. Overtime and shootout losses count as losses.
+- **Hot or cold shooting** requires a gap of at least four percentage points
+  between the last ten games and the earlier season. Shooting percentage uses
+  total goals divided by total shots on goal and excludes shootout tallies.
+- **Improving or declining xGF%** requires a seven-point change in total 5v5
+  expected goals for divided by expected goals for plus against. Both gap
+  rules require at least ten earlier games by default. Missing observations
+  suppress the affected flag. These are descriptive comparisons.
+- **Schedule and rest** includes two or more extra days off, three games in
+  four nights, four in six, a fourth consecutive road game, the return home
+  after at least four away games and overtime or a shootout the previous night.
+  Overlapping workload flags share one badge. Schedule counts include the
+  selected game and skip cancellations and postponements.
+
+Other existing flags include
 - **B2B:** a game on the preceding calendar night, using the selected matchup's
   season schedule, including scheduled games. Postponed/canceled games are excluded.
+- **Moneyline shortened** (green dollar sign) highlights a team when its best
+  available moneyline has shortened and its normalized implied win probability
+  has risen by at least 2 percentage points. The comparison uses both Pinnacle
+  opening prices (or the first saved pair) and the best current price for each
+  side. It requires fresh, complete pregame odds. Price movement alone cannot
+  establish how much money was wagered.
 - **Winning team / L3+:** current-season regular-season wins exceed all losses
   (regulation plus OT/SO), and the team has lost at least three consecutive completed
   games. Overtime/shootout losses count; the streak is not limited to L5.
@@ -147,7 +183,7 @@ not change the reported starter. Future rest includes scheduled intervening game
 
 SQLite (`data/dashboard.sqlite3`) holds the current season's provider responses,
 normalized MoneyPuck rows, and first-period goalie extracts. Raw play-by-play is
-reduced to those extracts and is not kept. Prior seasons are not kept. Player
+reduced to those extracts and is not kept. The separate local research store retains prior seasons. Player
 snapshots older than one hour, and streak snapshots from before today, are removed
 and rebuilt from the retained season logs. Schedule/game details and goalie news cache for 10
 minutes, rosters/injuries for one hour, statistics for six hours. Provider failures
@@ -168,12 +204,17 @@ date, capped before today for future slates, within that slate’s season only.
 Teams and goalies with no appearances retain empty samples. The separate legacy league-trends
 report, custom matchups and live tracking are not migrated.
 
-First Period now includes an experimental season-only goal model, a walk-forward
-comparison with the league average and interactive goalie scenarios. Open the
-matchup to see the goal distribution and model-implied fair prices at 1.5.
-The [model notes and backtest](docs/first-period-model.md) cover the assumptions,
-limitations and offline replay command. The model uses existing local records and
-adds no API requests.
+The local page uses the latest published research model for the selected season.
+[First Period V3](docs/first-period-v3.md) adjusts the goal distribution for
+league scoring changes. Open a matchup to compare against [V2](docs/first-period-v2.md),
+change goalies or inspect saved prices. The results panel distinguishes historical
+replays from forecasts saved before puck drop. Training is local and manual.
+The [original V1 model](docs/first-period-model.md) remains available without
+the research database, including on Render. No model adds paid odds requests.
+
+Run `.venv/bin/python -m backend.moneypuck_raw` to populate the shared
+`../data/moneypuck/` directory. Add `--verify` to check stored SHA-256 digests.
+See the [V3 setup and data notes](docs/first-period-v3.md) for the full workflow.
 
 NHL `team/goalsbyperiod` supplies team counts; inconsistent/missing paired rows are
 excluded rather than zero-filled. Goalie first-period stats are independently
@@ -223,14 +264,20 @@ requests use the configured US regions (`us,us2,us_ex`). Edit
 to request only specific supported bookmaker keys instead. Refreshes are serialized and deduplicated, stop on
 exhausted quota and skip started, postponed and canceled games. No subscriptions
 or keys are required for stats.
-Prices show the actual paired market total (prefer 1.5) and update timestamp;
-another total is never presented as a 1.5 line. No historical odds are fetched.
+The cards and matchup view show the best Over and Under independently at 1.5
+or the nearest available total. Only books quoting both sides at that exact
+line in the same snapshot qualify. Prices are ranked by payout after configured
+fees. The displayed odds are the quoted prices, with book codes for each side
+when they differ. Hover for estimated odds after fees.
+The model comparison uses the median of each eligible book’s no-vig probability.
+No historical odds are fetched.
 Credentials never enter the response cache or public source metadata.
 
 API additions:
 - `GET /api/first-period?date=YYYY-MM-DD&window=season|last5|last10`
 - `GET /api/first-period/matchups/{gameId}?window=season|last5|last10`
 - `GET /api/first-period/odds?date=YYYY-MM-DD` (cache only)
+- `GET /api/first-period/odds/history/{gameId}` (local observations and final 1P result)
 - `POST /api/first-period/odds/refresh?date=YYYY-MM-DD` (explicit opt-in)
 
 ## Streaks and Leaders
@@ -286,11 +333,76 @@ official. Hidden tabs pause updates. Game status changes only read cached odds.
 Date/scope changes
 do not mutate any upstream data. First league-wide loads may take a minute.
 
+## Closing Lines
+
+Open `/closing-lines` for both teams’ median closing moneylines from PuckAPI,
+listed in American odds with the away score first. The team filter includes
+home and away games. A dash means PuckAPI supplied no price.
+
+For example, [Vancouver as a home underdog above +150](/closing-lines?team=VAN&venue=home&role=underdog&min=150&strict=1)
+matches Vancouver's own price. **Above** excludes the cutoff and **At least**
+includes it. Maximum prices are inclusive. Favorites have a higher normalized
+win probability than the opponent. Equal probabilities are pick'ems. The recent
+window counts a team's latest completed games before applying the other filters.
+A back-to-back means the team also played on the previous calendar day.
+
+**Teams → Teams vs. market** ranks teams by actual wins minus expected wins.
+Convert each closing moneyline to an implied probability, divide by the sum of
+both sides' probabilities, then sum over priced games. Overtime and shootout
+results count as wins or losses. The comparison and scenario records exclude
+unpaired prices. Selecting a team opens its matching games.
+
+The tab reads a one-time snapshot of completed regular-season and playoff games
+from the dashboard SQLite database. To populate a new database, put the key in
+`config/key.txt` or set `PUCKAPI_API_KEY`, then run `.venv/bin/python -m backend.closing_lines`.
+The importer uses `get_games` in pages of up to 500 games. It skips a season
+already saved unless you pass `--replace` to explicitly import a newer snapshot.
+Opening the tab and filtering only read saved data.
+
+### PuckAPI research and pregame prices
+
+- Run `.venv/bin/python -m backend.closing_lines --history` to load the three
+  previous seasons once. New imports also save game totals for research.
+  After setting up the [V3 data](docs/first-period-v3.md), run
+  `.venv/bin/python -m backend.period_market` to reproduce the market study.
+  **First Period → Closing market study** compares rolling season replays on
+  matched games with and without closing prices. The study writes an offline
+  report and leaves the published forecasts alone.
+- **Matchup → Comparison → Pregame movement** shows each sharp book’s moneyline,
+  no-vig home win probability and main total with both prices. Use **Moneylines + totals**
+  on the slate to capture pregame quotes. The slate still shops every configured book.
+  The first observation may come after market open. Repeated quotes update the last
+  seen time. This uses existing odds refreshes and costs no additional credits.
+- `movement_bookmakers` in `config/odds.json` selects the books whose individual
+  prices are archived for game lines, first-period totals and props. The default
+  order is Pinnacle, Novig, BetOnline.ag. Only available quotes from each feed
+  can be recorded. This setting never adds books to a provider request.
+  The seasonal Closing Lines tab continues to use its separate PuckAPI snapshot.
+- Expand deployment on **Lines & injuries** or a **Props** detail row for
+  five recent games of actual shift combinations and individual special teams
+  shares. A new team lookup costs 10 credits only when explicitly loaded.
+  Cached reports are shared by team and cutoff date, which excludes the day
+  selected and never includes today's games. The dashboard limits requests
+  to 12 per calendar month per database, including attempts that time out.
+  Setting `NHL_MANUAL_ODDS_REFRESH_ENABLED=false` disables the load button.
+  These lookups do not update the separate closing-lines snapshots.
+
 ## Matchup Moneylines, Game Totals, and Player-Prop Coverage
 
-Matchups cards show the best available paired two-way moneyline for each side
-across the requested The Odds API US regions (`us,us2,us_ex`), with the source
-bookmaker and timestamp shown under each away/home price.
+Matchup cards show the best available moneyline for each side across the
+configured books, with a code identifying the book beside each price.
+Before puck drop a separate row shows Pinnacle’s opening moneylines for both
+teams. **First seen** identifies the earliest saved Pinnacle pair when a
+verified opener is unavailable. The row is hidden if neither is available.
+The matchup detail retains the full movement comparison and timestamps.
+
+For a verified baseline, use **Pregame movement → Load game openers** on the
+matchup page. This optional request costs 10 PuckAPI credits for one game and
+requires manual odds refreshes to be enabled. It caches only paired first-posted
+moneylines from tracked books. **Open** appears on the card for verified
+Pinnacle openers. PuckAPI’s morning snapshot is excluded.
+Navigation and routine odds refreshes never trigger the opener request.
+
 Cards also show a game total and both Over/Under prices from the same configured
 bookmakers. Among returned main `totals` lines, select the line whose median
 same-book, no-vig Over probability is closest to 50%; ties prefer more paired
@@ -298,7 +410,7 @@ books, then the smaller line. Best Over and Under prices are selected separately
 at that exact threshold using the same fee adjustments as moneylines. Each side
 shows its book; integer totals can push. Unpaired and mismatched lines are excluded.
 
-Use **Moneylines + totals** for the selected date. Both markets share one
+Use **Refresh → Moneylines + totals** for the selected date. Both markets share one
 provider request and cache; old moneyline-only snapshots show totals as not loaded
 until refreshed. Navigation reads the 30-minute
 SQLite cache only; there is no automatic polling or quota spend. Missing, stale,
@@ -327,13 +439,16 @@ buttons are enabled by default; set `NHL_MANUAL_ODDS_REFRESH_ENABLED=false` to
 disable the POST refresh routes while keeping cached odds reads available.
 Set optional `config/odds.json` `"bookmakers"` to a supported-key subset to
 request those books directly instead of all configured US regions. Supported keys
-include `fanduel`, `draftkings`, `betmgm`, `espnbet`, `fanatics`, `ballybet`,
-`bovada`, `betrivers`, `betonlineag`, `hardrockbet`, `williamhill_us`,
-`betparx`, `betus`, `fliff`, `lowvig`, `mybookieag`, `betanysports`,
-`betopenly`, `kalshi`, `novig`, `polymarket`, and `prophetx`.
+include `fanduel`, `draftkings`, `espnbet`, `fanatics`, `bovada`,
+`betonlineag`, `hardrockbet`, `williamhill_us`, `betparx`, `betus`, `fliff`,
+`lowvig`, `betanysports`, `betopenly`, `kalshi`, `novig`, `pinnacle`,
+`polymarket`, and `prophetx`. Pinnacle is requested for game lines, first-period
+totals, and Stanley Cup futures when available.
 
 - `GET /api/odds/moneyline?date=YYYY-MM-DD` (cache only)
+- `GET /api/odds/moneyline/history/{gameId}` (saved sharp-book prices only)
 - `POST /api/odds/moneyline/refresh?date=YYYY-MM-DD` (explicit loading)
+- `POST /api/odds/moneyline/openers/{gameId}` (optional, cached per game)
 
 See [the odds coverage report](docs/odds-markets.md) for the live probe, actual
 player-prop coverage, quota costs, and identity caveats.
@@ -346,18 +461,29 @@ for individual books, saved prices and the skater’s last ten appearances. Star
 only NHL player IDs in this browser. The date picker also supports earlier slates
 in the current season.
 
+- In expanded shots-on-goal rows, the smaller number below each SOG count shows
+  all-strength individual shot attempts from the MoneyPuck cache, including missed
+  and blocked shots. A dash means the count is missing or falls below the NHL
+  shot total for that appearance.
+  Only NHL shots on goal count toward the hit rate.
+- The Props board excludes individual quotes shorter than −1500 before or after
+  fees, including alternate lines, book comparisons and saved observations.
+  Exactly −1500 qualifies. The opposite side stays visible if eligible.
 - L5, L10 and season use regular-season appearances strictly before the selected
   date or today, whichever is earlier. Rates exclude pushes and missing values.
   The denominator shows the actual sample. Opponent rank 1 means the most shots
   allowed per game for shots, or the most goals allowed per game for scoring markets.
-  Ranks are absent when the shared team game summaries are unavailable.
+  Red marks opponents that allow more shots or goals and green marks those that
+  allow fewer. The outer fifths use stronger shades and middle ranks stay neutral.
+  Colors stay the same for Over and Under. Missing ranks show a dash.
 - Price selection favors quotes fresh at capture and then payout after configured fees.
   Implied probability uses the listed price. No-vig takes the median after normalizing
   each book’s matching two-sided market, with one pair per book. Historical rates
   describe observed results and do not predict outcomes.
 - Movement compares the first retained and latest implied probabilities for the
-  same player, game, threshold and side. Best prices can change books. Select a
-  book to follow it alone. A change to the main threshold appears separately.
+  same sharp book, player, game, source market, threshold and side. The Move column
+  names the first tracked book with a matching comparison. Select a book to
+  follow it alone. A change to the main threshold appears separately.
   Prices overwritten before history tracking began cannot be recovered.
 - `GET /api/props` reuses the NHL schedule and reads the shared odds, rosters,
   player logs and team data from SQLite. Filtering, sorting and expanding rows
@@ -365,7 +491,7 @@ in the current season.
   priced skaters, honoring the six-hour cache. Select one game to limit either
   stats or odds updates. Only the explicit odds button requests paid prices
   from this page, using the existing manual refresh policy.
-- Successful odds refreshes archive the previous prices in the same transaction.
+- Successful odds refreshes archive only the previous sharp-book prices in the same transaction.
   Each game keeps the earliest observation and up to eight more recent changes
   plus the current snapshot. Identical consecutive archive entries are skipped.
   SQLite stores compressed history and compresses new current snapshots, while
@@ -379,7 +505,7 @@ shots on goal), compact Lines tiles, and the relevant
 On-slate skater Streaks rows. League-wide streaks and goalie boards do not load
 player props. Goalies remain outside this skater integration.
 
-Prop requests and responses are restricted to `ballybet`, `betonlineag`,
+Prop requests and responses are restricted to `betonlineag`,
 `draftkings`, `fanatics`, `fanduel`, `kalshi`, `novig`, `prophetx`, and
 `williamhill_us`. This dedicated allowlist does not change the broader moneyline
 or first-period configuration. Prices may be missing at any of these books.
@@ -387,8 +513,10 @@ or first-period configuration. Prices may be missing at any of these books.
 **Load game props** fetches one event; **Load slate props** fetches uncached
 eligible games for the selected date. Navigation/expansion only reads the shared
 SQLite cache. When `NHL_AUTOMATIC_ODDS_REFRESH_ENABLED` is on, today's eligible
-games are refreshed at 11:00, 15:00, and 18:00 Eastern. Nine requested markets across nine books cost at most nine credits
-per game with nonempty coverage. First goalscorer is no longer requested or shown.
+games are refreshed at 11:00, 15:00, and 18:00 Eastern. Seven requested markets
+across eight books cost at most seven credits per game. Only shots on goal and
+points include alternate markets. Standard assists, standard goals and anytime
+goalscorer remain available. Previously saved alternate prices remain readable.
 Cached prices are shared between views; scheduled refreshes reuse the current slot across process restarts. Concurrent and repeated manual refreshes deduplicate for five minutes; failures back off
 for ten minutes, and last-good quotes remain visibly stale. Started games do
 not fetch new prices. Postponed/canceled games suppress cached player quotes.
@@ -471,7 +599,10 @@ Optional build/runtime settings:
 - `NHL_DFO_TTL=120` controls the Daily Faceoff starting-goalie and projected-line
   caches in seconds. The default is two minutes so confirmed starters and line
   changes appear quickly. `NHL_DFO_GOALIES_TTL` is still accepted for backwards
-  compatibility.
+  compatibility. Use **Refresh → Starting goalies** on the slate, matchup,
+  first-period or Goalies page to check Daily Faceoff for that date immediately.
+  This uses no odds credits and respects source failure cooldowns. In uploaded
+  mode the action reads the latest laptop snapshot.
 - `../keys.json`, `/etc/secrets/keys.json`, or `NHL_ODDS_KEYS_PATH` with an
   `api_keys` array enables moneylines, player props, and first-period odds.
 - `NHL_MANUAL_ODDS_REFRESH_ENABLED=false` disables manual odds refresh requests.
@@ -558,6 +689,8 @@ Read-only API: `/api/slate?date=YYYY-MM-DD`, `/api/scores?date=YYYY-MM-DD`,
 `/api/players?date=YYYY-MM-DD&scope=league|tonight`,
 `/api/goalies?date=YYYY-MM-DD`,
 `/api/matchups/{gameId}?window=season|last10`, and `/api/health`.
+The starter refresh uses `POST /api/starting-goalies/refresh?date=YYYY-MM-DD`
+and returns the source status. Reload the current view to read the report.
 FastAPI's schema and interactive reference are available at `/docs`.
 
 Futures models and historical research are intentionally deferred. Existing

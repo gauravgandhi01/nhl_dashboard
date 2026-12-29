@@ -3,6 +3,8 @@ import json
 import zlib
 from datetime import datetime
 
+from .odds_config import REMOVED_BOOKMAKERS, movement_bookmakers
+
 # The current observation already lives in player_prop_odds.
 MAX_ARCHIVED = 9
 
@@ -30,7 +32,12 @@ def stale_at_capture(quote, fetched):
         return True
 
 
-def price_frame(players, fetched):
+def meets_minimum(price, effective, minimum):
+    # The effective price can carry floating-point noise after the decimal conversion.
+    return minimum is None or (price >= minimum and round(effective or price, 6) >= minimum)
+
+
+def price_frame(players, fetched, allowed=None, *, minimum=None):
     """Drop names, metadata and changing timestamps. Keep book, line and source market."""
     result = {}
     for pid, player in players.items():
@@ -42,10 +49,16 @@ def price_frame(players, fetched):
             for line in lines:
                 quotes = sorted([q['bookmaker'], q['side'], q['price'],
                                  round(q.get('effective_price') or q['price'], 6),
-                                 stale_at_capture(q, fetched)] for q in line['quotes'])
-                entries.append([line['market'], line['point'], quotes])
-            markets[family] = sorted(entries)
-        result[pid] = markets
+                                 stale_at_capture(q, fetched)] for q in line['quotes']
+                                if q['bookmaker'] not in REMOVED_BOOKMAKERS
+                                and (allowed is None or q['bookmaker'] in allowed)
+                                and meets_minimum(q['price'], q.get('effective_price'), minimum))
+                if quotes:
+                    entries.append([line['market'], line['point'], quotes])
+            if entries:
+                markets[family] = sorted(entries)
+        if markets:
+            result[pid] = markets
     return result
 
 
@@ -58,7 +71,9 @@ def archive_previous(db, game_id, version):
     players = decode_snapshot(row[0]).get('players')
     if not players:
         return
-    frame = price_frame(players, row[1])
+    frame = price_frame(players, row[1], movement_bookmakers())
+    if not frame:
+        return
     blob = zlib.compress(json.dumps(frame, sort_keys=True, separators=(',', ':')).encode())
     args = (game_id, version)
     latest = db.execute('''SELECT prices FROM player_prop_history WHERE game_id=? AND version=?
@@ -73,7 +88,20 @@ def archive_previous(db, game_id, version):
                             ORDER BY fetched DESC LIMIT ?)''', (*args, *args, *args, MAX_ARCHIVED - 1))
 
 
-def history(db, game_id, version):
-    return [{'at': fetched, 'prices': json.loads(zlib.decompress(blob))}
+def history(db, game_id, version, *, minimum=None):
+    tracked = movement_bookmakers()
+
+    def visible_prices(blob):
+        prices = {}
+        for pid, markets in json.loads(zlib.decompress(blob)).items():
+            for family, lines in markets.items():
+                for market, point, quotes in lines:
+                    visible = [q for q in quotes if q[0] in tracked and meets_minimum(q[2], q[3], minimum)]
+                    if visible:
+                        prices.setdefault(pid, {}).setdefault(family, []).append([market, point, visible])
+        return prices
+
+    return [{'at': fetched, 'prices': prices}
             for fetched, blob in db.execute('''SELECT fetched,prices FROM player_prop_history
-                WHERE game_id=? AND version=? ORDER BY fetched''', (game_id, version))]
+                WHERE game_id=? AND version=? ORDER BY fetched''', (game_id, version))
+            if (prices := visible_prices(blob))]

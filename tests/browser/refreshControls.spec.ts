@@ -13,6 +13,12 @@ test("refresh actions share one compact toolbar and keep stats and odds scopes s
       games: {}, prices: {}, error: null, status: "available", retrieved_at: null,
     } });
   });
+  const goalieChecks: string[] = [];
+  await page.route("**/api/starting-goalies/refresh?*", async route => {
+    const req = route.request();
+    goalieChecks.push(req.method() + " " + new URL(req.url()).search);
+    await route.fulfill({ json: { date, mode: "direct", status: "available" } });
+  });
   const views = [
     { name: "slate", path: `/?date=${date}`, stats: "Refresh games", endpoint: "/api/slate", odds: "Refresh moneylines + totals", post: "/api/odds/moneyline/refresh" },
     { name: "players", path: `/players?date=${date}`, stats: "Refresh players", endpoint: "/api/players", odds: "Refresh slate player odds", post: "/api/player-props/refresh" },
@@ -26,7 +32,16 @@ test("refresh actions share one compact toolbar and keep stats and odds scopes s
       await page.goto(view.path);
       const actions = page.getByRole("group", { name: "Refresh data", exact: true });
       await expect(actions).toHaveCount(1);
-      await expect(actions.locator(".refresh-button")).toHaveCount(2);
+      const trigger = actions.getByRole("button", { name: "Refresh", exact: true });
+      await expect(actions.getByRole("button")).toHaveCount(1);
+      await trigger.click();
+      const hasGoalies = ["slate", "lines", "first-period"].includes(view.name);
+      const starters = actions.getByRole("button", { name: /starting goalies from Daily Faceoff/ });
+      await expect(starters).toHaveCount(hasGoalies ? 1 : 0);
+      await expect(actions.locator(".refresh-options button")).toHaveCount(hasGoalies ? 3 : 2);
+      const box = (await actions.locator(".refresh-options").boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
       const stats = actions.getByRole("button", { name: view.stats, exact: true });
       const odds = actions.getByRole("button", { name: view.odds, exact: true });
       await expect(stats).toHaveText("Stats");
@@ -38,8 +53,20 @@ test("refresh actions share one compact toolbar and keep stats and odds scopes s
       const response = page.waitForResponse(r => new URL(r.url()).pathname === view.endpoint && r.request().method() === "GET");
       await stats.click();
       await response;
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await trigger.click();
       await expect(stats).toBeEnabled();
       expect(posts.length).toBe(count);
+      if (hasGoalies) {
+        const previous = goalieChecks.length;
+        const reload = page.waitForResponse(r => new URL(r.url()).pathname === view.endpoint && r.request().method() === "GET");
+        await starters.click();
+        await reload;
+        expect(goalieChecks.slice(previous)).toEqual([`POST ?date=${date}`]);
+        expect(posts.length).toBe(count);
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+        await trigger.click();
+      }
       const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === view.post && r.request().method() === "POST");
       await odds.click();
       await refreshed;
@@ -48,9 +75,9 @@ test("refresh actions share one compact toolbar and keep stats and odds scopes s
       expect(url.searchParams.get("date")).toBe(date);
       expect(url.searchParams.get("game_id")).toBe(view.name === "lines" ? String(gameId) : null);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      for (const button of await actions.locator("button").all()) {
-        expect((await button.boundingBox())!.height).toBe(28);
-      }
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect((await trigger.boundingBox())!.height).toBe(28);
+      await trigger.click();
       await page.screenshot({ path: `test-results/refresh-${view.name}-${width}.png` });
     }
   }

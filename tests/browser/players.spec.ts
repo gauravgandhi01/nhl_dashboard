@@ -107,6 +107,7 @@ test("players empty dates and outages", async ({ page }) => {
   await page.route("**/api/players?*", (route) =>
     route.fulfill({ status: 503, json: { detail: "Source unavailable" } }),
   );
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByLabel("Refresh players", { exact: true }).click();
   await expect(page.getByText("Players unavailable")).toBeVisible();
   await expect(page.getByText("Source unavailable")).toBeVisible();

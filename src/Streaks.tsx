@@ -1,4 +1,4 @@
-import { RefreshButton } from "./RefreshButton";
+import { RefreshMenu } from "./RefreshButton";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -350,12 +350,13 @@ export function Streaks() {
             On slate
           </button>
         </div>
-        <div className="toolbar-right refresh-actions" role="group" aria-label="Refresh data">
-          <RefreshButton label="Stats" ariaLabel="Refresh streaks"
-            description="Reload streak leaderboards for this date and scope. Cached history rebuilds when due."
-            busy={busy} onClick={refresh} />
+        <RefreshMenu className="toolbar-right" stats={{
+          ariaLabel: "Refresh streaks",
+          description: "Reload streak leaderboards for this date and scope. Cached history rebuilds when due.",
+          busy, onClick: refresh,
+        }}>
           {scope === "tonight" && kind === "skater" && <PropsRefreshButton state={props} />}
-        </div>
+        </RefreshMenu>
       </div>
       {scope === "tonight" && kind === "skater" && <PropsControls state={props} />}
       {error ? (

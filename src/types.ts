@@ -1,3 +1,4 @@
+import type { FlagSide } from "./matchupFlags";
 import type { AppearanceLog } from "./lineCounts";
 
 export type Source = {
@@ -34,7 +35,14 @@ export type Game = {
   period: number | null;
   period_type?: string | null;
   clock: { timeRemaining: string; inIntermission?: boolean } | null;
-  goals?: { team: string; scorer: string; assists: string[] | null }[] | null;
+  first_period_result?: { away: number; home: number } | null;
+  goals?: {
+    team: string;
+    scorer: string;
+    scorer_id?: number | string | null;
+    assists: string[] | null;
+    assist_ids?: (number | string | null)[] | null;
+  }[] | null;
   away: Team & { starter: Starter };
   home: Team & { starter: Starter };
 };
@@ -98,9 +106,8 @@ export type SlateData = {
   error: string | null;
   next_date?: string | null;
 };
-export type CardSide = {
+export type CardSide = FlagSide & {
   ranks?: Record<string, { rank: number | null; eligible: number }>;
-  signals?: { id: string; label: string; detail: string }[];
   summary: Stats;
   advanced: Stats;
   form: { game_id?: number; result: string; date: string; opponent: string; home?: boolean; starting_goalie?: string | null; goals_for?: number | null; goals_against?: number | null }[];

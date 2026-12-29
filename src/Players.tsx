@@ -1,4 +1,4 @@
-import { RefreshButton } from "./RefreshButton";
+import { RefreshMenu } from "./RefreshButton";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -406,12 +406,13 @@ export function Players() {
           >
             Reset
           </button>
-          <div className="refresh-actions" role="group" aria-label="Refresh data">
-            <RefreshButton label="Stats" ariaLabel="Refresh players"
-              description="Reload player stats and rosters for this date. Cached sources refresh when due."
-              busy={busy} onClick={() => setRevision((r) => r + 1)} />
+          <RefreshMenu stats={{
+            ariaLabel: "Refresh players",
+            description: "Reload player stats and rosters for this date. Cached sources refresh when due.",
+            busy, onClick: () => setRevision((r) => r + 1),
+          }}>
             <PropsRefreshButton state={props} />
-          </div>
+          </RefreshMenu>
         </div>
       </div>
       <PropsControls state={props} />

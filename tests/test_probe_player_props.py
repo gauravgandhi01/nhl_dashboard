@@ -25,14 +25,17 @@ def test_discovery_selection_is_bounded_prioritized_and_skips_prior_samples():
 
 def test_discovery_handles_empty_and_deduplicated_catalogs():
     assert choose_markets({}) == []
+    assert choose_markets({'bookmakers': [{'markets': [
+        {'key': 'player_goals_alternate'}, {'key': 'player_assists_alternate'},
+    ]}]}) == []
     book = {'markets': [{'key': 'player_goals_against'}, {'key': None}]}
     assert choose_markets({'bookmakers': [book, book]}) == ['player_goals_against']
 
 
 def test_bookmaker_filtering_and_observed_options():
-    config = {'bookmakers': ['fanduel', 'espnbet', 'kalshi', 'novig', 'fanduel']}
-    assert configured_bookmakers(config) == ['fanduel', 'espnbet', 'kalshi', 'novig']
-    assert market_params({'markets': 'h2h'}, config) == {'markets': 'h2h', 'bookmakers': 'fanduel,espnbet,kalshi,novig'}
+    config = {'bookmakers': ['fanduel', 'espnbet', 'kalshi', 'novig', 'fanduel', 'pinnacle', 'ballybet']}
+    assert configured_bookmakers(config) == ['fanduel', 'espnbet', 'kalshi', 'novig', 'pinnacle']
+    assert market_params({'markets': 'h2h'}, config) == {'markets': 'h2h', 'bookmakers': 'fanduel,espnbet,kalshi,novig,pinnacle'}
     assert odds_scope(config)['mode'] == 'bookmakers'
     catalog = {'bookmakers': [
         {'key': 'fanduel', 'title': 'FanDuel', 'markets': [{'key': 'player_goals'}]},

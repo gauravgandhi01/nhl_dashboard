@@ -4,6 +4,8 @@ from pathlib import Path
 
 REGIONS = 'us,us2,us_ex'
 CONFIG_PATH = Path(__file__).resolve().parents[1] / 'config' / 'odds.json'
+REMOVED_BOOKMAKERS = frozenset({'ballybet', 'betmgm', 'betrivers', 'mybookieag'})
+SKIPPED_PROP_ALTERNATES = frozenset({'player_goals_alternate', 'player_assists_alternate'})
 
 BOOKMAKER_REGIONS = {
     'ballybet': 'us2',
@@ -25,6 +27,7 @@ BOOKMAKER_REGIONS = {
     'lowvig': 'us',
     'mybookieag': 'us',
     'novig': 'us_ex',
+    'pinnacle': 'eu',
     'polymarket': 'us_ex',
     'prophetx': 'us_ex',
     'williamhill_us': 'us',
@@ -50,6 +53,7 @@ OBSERVED_BOOKMAKERS = {
     'lowvig': 'LowVig.ag',
     'mybookieag': 'MyBookie.ag',
     'novig': 'Novig',
+    'pinnacle': 'Pinnacle',
     'polymarket': 'Polymarket',
     'prophetx': 'ProphetX',
     'williamhill_us': 'Caesars',
@@ -86,7 +90,14 @@ def configured_bookmakers(config=None):
     unknown = [key for key in keys if key not in OBSERVED_BOOKMAKERS]
     if unknown:
         raise ValueError(f"Unknown bookmaker key(s): {', '.join(unknown)}")
-    return keys
+    return [key for key in keys if key not in REMOVED_BOOKMAKERS]
+
+
+def movement_bookmakers(config=None):
+    """Only retain history for these books. This does not expand the provider request."""
+    data = load_config() if config is None else config
+    selected = data.get('movement_bookmakers', ['pinnacle', 'novig', 'betonlineag'])
+    return configured_bookmakers({'bookmakers': selected})
 
 
 def odds_scope(config=None):

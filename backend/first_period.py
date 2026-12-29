@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections import defaultdict
 from datetime import date as Date, timedelta
@@ -9,13 +10,15 @@ from datetime import date as Date, timedelta
 from .first_period_model import advanced_inputs, metrics, replay
 from .first_period_stats import (VERSION, team_games, extract_goalies, windows, summarize, WINDOWS,
                                  goalie_ranks, blank_goalie_ranks)
-from .service import today_et, game_info, display_name, latest_sources
+from .service import (card_flags, today_et, game_info, display_name, latest_sources, first_period_result,
+                      nhl_score_feed, score_refresh_seconds)
 from .stats import season_label, match_player, in_season
 
 
 class FirstPeriod:
     def __init__(self, providers):
         self.p = providers
+        self.research = None
         self.tasks, self.progress, self.memo, self.locks = {}, {}, {}, {}
         self.p.store.db.execute('''CREATE TABLE IF NOT EXISTS first_period_games (
             season INTEGER, game_id INTEGER, version INTEGER, body TEXT, fetched REAL,
@@ -52,9 +55,11 @@ class FirstPeriod:
         if current and not current.done():
             return
         saved = self.saved(season)
+        available = self.research.available(season) if self.research else None
         now = time.time()
         missing = [g for g in games if g['gameId'] not in saved or (
-            now - saved[g['gameId']]['fetched'] >= self.ttl(g)
+            (now - saved[g['gameId']]['fetched'] >= self.ttl(g)
+             or (available is not None and g['gameId'] not in available))
             and now - saved[g['gameId']]['attempted'] >= 600)]
         if missing:
             self.progress[season] = {'status': 'building', 'done': 0, 'total': len(missing), 'error': None}
@@ -83,6 +88,11 @@ class FirstPeriod:
                                                 (season, gid, VERSION, json.dumps(body), now, now))
                         self.p.store.db.commit()
                         self.p.store.delete_response(pbp.url)
+                        if self.research:
+                            try:
+                                self.research.record_period(season, game, pbp.data, by_game[gid])
+                            except Exception:
+                                logging.exception('Local game summary failed for %s', gid)
                     except (ValueError, TypeError, KeyError):
                         self.p.store.db.execute('''INSERT INTO first_period_games VALUES(?,?,?,NULL,0,?,?)
                             ON CONFLICT(season,game_id) DO UPDATE SET attempted=excluded.attempted,error=excluded.error''',
@@ -111,8 +121,17 @@ class FirstPeriod:
             date = landing.data['gameDate']
             raw_games = [landing.data]
             season = int(landing.data['season'])
+            scores = landing
+            if landing.data.get('gameState') != 'OFF':
+                scores = await nhl_score_feed(self.p, date)
+                sources.append(scores)
+                games = (scores.data or {}).get('games')
+                if isinstance(games, list) and not scores.stale:
+                    current = next((g for g in games if g.get('id') == game_id), None)
+                    if current:
+                        raw_games = [current]
         else:
-            scores = await self.p.nhl(f'score/{date}', 600)
+            scores = await nhl_score_feed(self.p, date)
             sources.append(scores)
             if scores.data is None or not isinstance(scores.data.get('games'), list):
                 return {'error': 'The NHL schedule is unavailable.', 'sources': latest_sources(sources)}
@@ -125,6 +144,7 @@ class FirstPeriod:
         stats_season = season
         self.ensure_build(stats_season, season_games)
         games = [g for g in season_games if g['date'] < cutoff]
+        verified_results = {g['gameId']: g for g in season_games}
         saved = self.saved(stats_season)
         team_rows, goalie_rows = defaultdict(list), defaultdict(list)
         teams, names, roster_map = {}, {}, {}
@@ -162,6 +182,7 @@ class FirstPeriod:
             roster_map[abbrev] = [{'id': r['id'], 'name': f"{display_name(r.get('firstName'))} {display_name(r.get('lastName'))}"}
                                   for r in (roster.data or {}).get('goalies', [])]
         model, predictions = replay(games, saved, advanced_inputs(self.p.store, season))
+        flags = await card_flags(self.p, raw_games, season, sources) if game_id is None else {}
         comparisons = []
         for raw in raw_games:
             game = game_info(raw, starters.data)
@@ -174,12 +195,14 @@ class FirstPeriod:
                             'rank': ranks.get(p['id'], unranked)} for p in roster]
                 choices.sort(key=lambda p: (-p['windows']['season']['games'], p['name']))
                 selected = starter_id or (choices[0]['id'] if choices else None)
-                sides[side] = {'team': t, 'windows': team_windows.get(t['id'], windows([])),
+                sides[side] = {**flags.get((game['id'], t['id']), {}),
+                               'team': t, 'windows': team_windows.get(t['id'], windows([])),
                                'starter': {**t['starter'], 'player_id': starter_id}, 'goalies': choices,
                                'selected_goalie': selected, 'goalie_basis': 'Reported starter' if starter_id else 'Roster leader' if selected else 'Unavailable'}
             pair = {game['away']['id'], game['home']['id']}
             h2h = [g for g in games if {g['away']['id'], g['home']['id']} == pair]
-            comparison = {'game': game, **sides, 'h2h': {'recent': h2h[:5],
+            comparison = {'game': game, **sides, 'result': first_period_result(raw, verified_results.get(game['id'])),
+                          'h2h': {'recent': h2h[:5],
                           'summary': summarize([{'gf': g['away']['gf'], 'ga': g['home']['gf']} for g in h2h])}}
             comparison['projection'] = model.project(comparison)
             comparisons.append(comparison)
@@ -198,7 +221,8 @@ class FirstPeriod:
                                     'rank': ranks[pid], 'playing': pid in playing_goalies})
         goalie_rankings.sort(key=lambda goalie: (goalie['windows']['season']['ga_pg'], goalie['name'], goalie['id']))
         progress = self.progress.get(stats_season, {'status': 'ready', 'done': 0, 'total': 0, 'error': None})
-        return {'date': date, 'window': window, 'season': stats_season, 'season_label': season_label(stats_season),
+        data = {'date': date, 'window': window, 'season': stats_season, 'season_label': season_label(stats_season),
+                'score_refresh_seconds': score_refresh_seconds(date, raw_games), 'scores_stale': scores.stale,
                 'model': {**model.coverage(), 'backtest': metrics(predictions)},
                 'previous_season': False, 'as_of': cutoff, 'matchups': comparisons,
                 'rankings': rankings, 'goalie_rankings': goalie_rankings, 'league_goalies': league_goalies, 'build': dict(progress),
@@ -206,3 +230,11 @@ class FirstPeriod:
                              'stale_games': stale, 'rejected_team_games': rejected},
                 'sources': [*latest_sources(sources), *period_sources.values()],
                 'error': None, 'stats_error': None if feed.data is not None else 'First-period team statistics unavailable'}
+
+        if self.research:
+            try:
+                self.research.apply(data)
+            except Exception:
+                logging.exception('Research model unavailable, retaining V1')
+                data['model']['warning'] = 'Research forecast unavailable. Showing the original model.'
+        return data

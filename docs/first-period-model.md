@@ -1,4 +1,6 @@
-# First-period goal projections
+# First-period goal projections · V1
+
+See [V3](first-period-v3.md) for the current local forecast and [V2](first-period-v2.md) for its predecessor.
 
 **Use this model as an experimental matchup comparison.** The first replay found
 a small reduction in total-goal error, with no clear evidence that the gain will

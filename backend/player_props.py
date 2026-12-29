@@ -8,22 +8,24 @@ from datetime import datetime, timezone
 from . import prop_history
 from .first_period_odds import event_game, SOURCE
 from .odds_client import OddsError, odds_client, odds_configured
+from .odds_config import REMOVED_BOOKMAKERS
 from .odds_fees import effective_american
 from .player_identity import resolve_player
 from .service import display_name
 from .stats import number
 from .odds_policy import refresh_due
 
-BOOKS = ('ballybet', 'betonlineag', 'draftkings', 'fanatics', 'fanduel',
+BOOKS = ('betonlineag', 'draftkings', 'fanatics', 'fanduel',
          'kalshi', 'novig', 'prophetx', 'williamhill_us')
 MARKETS = {
-    'player_assists': ('assists', False), 'player_assists_alternate': ('assists', True),
+    'player_assists': ('assists', False),
     'player_points': ('points', False), 'player_points_alternate': ('points', True),
     'player_shots_on_goal': ('shots', False), 'player_shots_on_goal_alternate': ('shots', True),
-    'player_goals': ('goals', False), 'player_goals_alternate': ('goals', True),
+    'player_goals': ('goals', False),
     'player_goal_scorer_anytime': ('anytime', False),
 }
-VERSION = '1:' + ','.join(BOOKS)
+# Keep the existing cache and history namespace. Book removals are applied when reading.
+VERSION = '1:ballybet,betonlineag,draftkings,fanatics,fanduel,kalshi,novig,prophetx,williamhill_us'
 logger = logging.getLogger(__name__)
 
 
@@ -103,11 +105,23 @@ class PlayerProps:
         row = self.p.store.db.execute('SELECT body,fetched,attempted,error FROM player_prop_odds WHERE game_id=? AND version=?',
                                       (game['id'], VERSION)).fetchone()
         body = prop_history.decode_snapshot(row[0]) if row and row[0] else {'players': {}, 'unmatched_names': []}
-        # Keep useful cached markets while suppressing retired first-scorer quotes.
-        for player in body.get('players', {}).values():
-            player.get('markets', {}).pop('first_goal', None)
+        players = {}
+        for pid, player in body.get('players', {}).items():
+            markets = {}
+            for family, lines in player.get('markets', {}).items():
+                if family == 'first_goal':
+                    continue
+                if not lines:
+                    markets[family] = []
+                for line in lines:
+                    quotes = [q for q in line['quotes'] if q['bookmaker'] not in REMOVED_BOOKMAKERS]
+                    if quotes:
+                        markets.setdefault(family, []).append({**line, 'quotes': quotes})
+            if markets:
+                players[pid] = {**player, 'markets': markets}
         stale = bool(row and row[0] and (row[3] or time.time() - row[1] >= 3600))
-        return {**body, 'game_id': game['id'], 'eligible': eligible(game),
+        return {**body, 'players': players, 'matched_players': len(players),
+                'game_id': game['id'], 'eligible': eligible(game),
                 'state': game.get('gameState'), 'start': game.get('startTimeUTC'),
                 'away': game.get('awayTeam', {}).get('abbrev'), 'home': game.get('homeTeam', {}).get('abbrev'),
                 'away_id': game.get('awayTeam', {}).get('id'), 'home_id': game.get('homeTeam', {}).get('id'),

@@ -1,18 +1,16 @@
 {
   "bookmakers": [
-    "ballybet",
-    "betmgm",
     "betonlineag",
-    "betrivers",
     "draftkings",
     "fanatics",
     "fanduel",
     "kalshi",
-    "mybookieag",
-    "novig",    
+    "novig",
+    "pinnacle",
     "prophetx",
     "williamhill_us"
   ],
+  "movement_bookmakers": ["pinnacle", "novig", "betonlineag"],
   "bookmaker_fees": {
     "prophetx": { "type": "profit_pct", "value": 0.02 },
     "kalshi": { "type": "kalshi_taker", "coefficient": 0.07 }

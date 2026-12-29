@@ -465,3 +465,40 @@ def test_hidden_odds_admin_requires_token_and_works_when_public_refresh_is_disab
         assert client.post('/api/odds/moneyline/refresh').status_code == 403
         schema = client.get('/openapi.json').json()['paths']
         assert '/api/admin/odds/refresh' not in schema and '/api/admin/odds/budget' not in schema
+
+
+def test_manual_starters_refresh_bypasses_only_the_selected_page_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv('NHL_DASHBOARD_DB', str(tmp_path / 'goalies.sqlite3'))
+    monkeypatch.setenv('NHL_DFO_LINEUP_MODE', 'direct')
+    monkeypatch.setenv('NHL_DFO_TTL', '600')
+    monkeypatch.setenv('NHL_MANUAL_ODDS_REFRESH_ENABLED', 'false')
+    path = '/starting-goalies/2026-10-02'
+    endpoint = '/api/starting-goalies/refresh?date=2026-10-02'
+    calls = []
+
+    async def respond(url, **kwargs):
+        request = httpx.Request('GET', url)
+        calls.append(request.url.path)
+        if request.url.path == '/robots.txt':
+            return httpx.Response(200, request=request, text='User-agent: *\nAllow: /\n')
+        assert request.url.path == path
+        if calls.count(path) > 2:
+            return httpx.Response(403, request=request)
+        status = 'Likely' if calls.count(path) == 1 else 'Confirmed'
+        html = ('<script id="__NEXT_DATA__">{"props":{"pageProps":{"data":'
+                '[{"awayNewsStrengthName":"' + status + '"}]}}}</script>')
+        return httpx.Response(200, request=request, text=html)
+
+    with TestClient(app) as client:
+        p = app.state.dashboard.p
+        monkeypatch.setattr(p.store.client, 'get', respond)
+        assert client.post('/api/starting-goalies/refresh?date=bad').status_code == 422
+        assert asyncio.run(p.goalies('2026-10-02')).data[0]['awayNewsStrengthName'] == 'Likely'
+        result = client.post(endpoint).json()
+        assert result['mode'] == 'direct' and result['status'] == 'available'
+        assert asyncio.run(p.goalies('2026-10-02')).data[0]['awayNewsStrengthName'] == 'Confirmed'
+        assert calls == ['/robots.txt', path, path]
+        for _ in range(2):
+            assert client.post(endpoint).json()['status'] == 'stale'
+        assert calls.count(path) == 3
+        assert asyncio.run(p.goalies('2026-10-02')).data[0]['awayNewsStrengthName'] == 'Confirmed'

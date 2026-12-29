@@ -1,21 +1,21 @@
-"""Choose a balanced full-game total, then compare prices at that exact line."""
+"""Parse paired totals and compare fee-adjusted payouts at a single line."""
 from collections import defaultdict
 from statistics import median
 
+from .odds_config import REMOVED_BOOKMAKERS, bookmaker_fees
 from .odds_fees import american_to_decimal, effective_american, net_decimal
 from .stats import number
 
 
-def total_price(event, allowed_books=None):
+def paired_totals(event, market_key, allowed_books=None):
     allowed = set(allowed_books or [])
-    lines = defaultdict(list)
     seen_books = set()
     for book in event.get('bookmakers', []):
         key = book.get('key')
-        if not key or key in seen_books or (allowed and key not in allowed):
+        if not isinstance(key, str) or not key or key in REMOVED_BOOKMAKERS or key in seen_books or (allowed and key not in allowed):
             continue
         seen_books.add(key)
-        markets = [market for market in book.get('markets', []) if market.get('key') == 'totals']
+        markets = [market for market in book.get('markets', []) if market.get('key') == market_key]
         if len(markets) != 1:
             continue
         market = markets[0]
@@ -34,19 +34,39 @@ def total_price(event, allowed_books=None):
         for point, pair in pairs.items():
             if point in invalid or set(pair) != {'over', 'under'}:
                 continue
-            over, under = (1 / american_to_decimal(pair[side]) for side in ['over', 'under'])
-            lines[point].append({'bookmaker': key, 'name': book.get('title') or key, **pair,
-                                 'fair_over': over / (over + under),
-                                 'updated_at': market.get('last_update') or book.get('last_update')})
-    if not lines:
-        return None
-    fair = {point: median(row['fair_over'] for row in rows) for point, rows in lines.items()}
-    # Stable ties prefer broader book coverage, then the smaller threshold.
-    point = min(lines, key=lambda value: (round(abs(fair[value] - .5), 12), -len(lines[value]), value))
-    result = {'total': point, 'fair_over': fair[point], 'paired_books': len(lines[point])}
-    for side in ['over', 'under']:
-        best = min(lines[point], key=lambda row: (-net_decimal(row['bookmaker'], row[side]), row['bookmaker']))
-        result.update({side: best[side], side + '_effective': effective_american(best['bookmaker'], best[side]),
+            yield {'bookmaker': key, 'name': book.get('title') or key, 'total': point, **pair,
+                   'updated_at': market.get('last_update') or book.get('last_update')}
+
+
+def fair_over(rows):
+    # Remove margin within each book before combining their probabilities.
+    probabilities = []
+    for row in rows:
+        over, under = (1 / american_to_decimal(row[side]) for side in ('over', 'under'))
+        probabilities.append(over / (over + under))
+    return median(probabilities)
+
+
+def best_at_line(rows):
+    point = rows[0]['total']
+    if any(row['total'] != point for row in rows):
+        raise ValueError('Cannot compare prices at different totals')
+    fees = bookmaker_fees()
+    result = {'total': point, 'fair_over': fair_over(rows), 'paired_books': len(rows)}
+    for side in ('over', 'under'):
+        best = min(rows, key=lambda row: (-net_decimal(row['bookmaker'], row[side], fees), row['bookmaker']))
+        result.update({side: best[side], side + '_effective': effective_american(best['bookmaker'], best[side], fees),
                        side + '_bookmaker': best['bookmaker'], side + '_name': best['name'],
                        side + '_updated_at': best['updated_at']})
     return result
+
+
+def total_price(event, allowed_books=None):
+    lines = defaultdict(list)
+    for row in paired_totals(event, 'totals', allowed_books):
+        lines[row['total']].append(row)
+    if not lines:
+        return None
+    # Stable ties prefer broader book coverage, then the smaller threshold.
+    point = min(lines, key=lambda value: (round(abs(fair_over(lines[value]) - .5), 12), -len(lines[value]), value))
+    return best_at_line(lines[point])

@@ -229,6 +229,7 @@ class Providers:
         self.store = store
         self.memo = {}
         self.locks = {}
+        self.raw_moneypuck = None
 
     async def nhl(self, path, ttl=600, *, store_body=True):
         if path.startswith('score/') and ttl < 600:
@@ -292,7 +293,14 @@ class Providers:
                     self.memo[key] = (time.monotonic(), feed)
                 return feed
             parser = (lambda raw: parse_mp_teams(raw, year)) if kind == 'teams' else parse_mp_skaters if kind == 'skaters' else parse_mp_goalies
-            data, error = await self.store.stream_parse(url, 'MoneyPuck', parser)
+            if self.raw_moneypuck:
+                try:
+                    path = await asyncio.to_thread(self.raw_moneypuck, kind, year)
+                    data, error = await asyncio.to_thread(parser, path), None
+                except (httpx.HTTPError, ValueError, OSError, csv.Error, zipfile.BadZipFile):
+                    data, error = None, 'MoneyPuck refresh unavailable or changed'
+            else:
+                data, error = await self.store.stream_parse(url, 'MoneyPuck', parser)
             if data is None:
                 rows, fetched = self.store.load_moneypuck(kind, season, entities)
                 if fetched is not None:
@@ -335,12 +343,14 @@ class Providers:
                 feed.stale = True
         return feed
 
-    async def goalies(self, date):
+    async def goalies(self, date, *, force=False):
         if os.environ.get('NHL_DFO_LINEUP_MODE', 'direct') == 'uploaded':
             from .lineup_uploads import uploaded_goalies
             return uploaded_goalies(self.store, date, f'{DFO}/starting-goalies/{date}')
         ttl = self.dfo_fast_ttl()
-        return await self.dfo(f'/starting-goalies/{date}', parse_goalies, ttl)
+        # Skip only the successful page cache. Keep source backoff and last-good data.
+        return await self.dfo(f'/starting-goalies/{date}', parse_goalies,
+                              0 if force else ttl, failure_ttl=ttl)
 
     async def lineup(self, abbrev):
         name = TEAM_NAMES.get(abbrev)

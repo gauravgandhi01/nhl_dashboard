@@ -1,10 +1,10 @@
-# Current refresh policy (October 30, 2026)
+# Current refresh policy (December 29, 2026)
 
 Moneylines and game totals refresh every 30 minutes when automatic odds are enabled.
 Player props and first-period odds refresh at 11:00, 15:00, and 18:00 Eastern,
 only for unstarted games. Existing snapshots satisfy a slot after process restarts.
-First goalscorer is retired; player props request nine markets across nine books.
-Other markets, alternates, and bookmaker coverage are unchanged.
+Player props request seven markets across eight books. These cover standard shots,
+points, goals and assists, alternate shots and points, and anytime goalscorer.
 
 Alt+Shift+O opens the hidden admin panel. Set `NHL_ODDS_ADMIN_TOKEN` on the server;
 the token is required for both budget inspection and refresh. It never enters
@@ -36,11 +36,11 @@ The research below describes earlier probes and may include retired markets.
 
 The Players expansion, Lines tiles, and On-slate skater Streaks now share cached
 props keyed by NHL game and player IDs. The dedicated book allowlist is
-`ballybet,betonlineag,draftkings,fanatics,fanduel,kalshi,novig,prophetx,williamhill_us`.
+`betonlineag,draftkings,fanatics,fanduel,kalshi,novig,prophetx,williamhill_us`.
 Paid odds refresh through the automatic schedule or explicit authorized load actions. See the README's Shared Player Props
 section for selection rules, matching safeguards, aliases, and endpoints.
 Anytime Yes and goals Over 0.5 are one displayed market (likewise No/Under 0.5),
-including alternate 0.5-goal offers. Best prices compete across both feeds in all
+including previously saved alternate 0.5-goal offers. Best prices compete across both feeds in all
 three views. Higher thresholds stay separate; raw market provenance is retained.
 
 One September 29 live verification fetched ten markets for FLA/CAR, matched 36

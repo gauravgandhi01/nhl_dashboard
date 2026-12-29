@@ -213,6 +213,9 @@ def test_goalie_upload_preserves_confirmations_and_matches_game_without_network(
     assert client.post('/api/admin/lineups', headers=HEADERS, json=payload).json()['accepted_goalies'] == ['2026-10-02']
     feed = asyncio.run(p.goalies('2026-10-02'))
     assert feed.retrieved_at == payload['goalies'][0]['retrieved_at']
+    result = client.post('/api/starting-goalies/refresh?date=2026-10-02').json()
+    assert result['mode'] == 'uploaded' and result['status'] == 'available'
+    assert result['retrieved_at'] == feed.retrieved_at
     starters = starter_for(GOALIE_GAME, feed.data)
     assert starters['away'] == {'name': 'Dylan Garand', 'status': 'Confirmed', 'updated_at': '2026-10-02T20:20:14.175Z'}
     assert starters['home']['status'] == 'Likely'
@@ -295,7 +298,7 @@ def test_goalie_collector_skips_failed_dates_without_relabeling_stale_data(tmp_p
 def test_goalie_direct_mode_still_fetches(client, monkeypatch):
     monkeypatch.delenv('NHL_DFO_LINEUP_MODE')
     calls = []
-    async def direct(path, *args):
+    async def direct(path, *args, **kwargs):
         calls.append(path)
         return Feed([], 'Daily Faceoff', path)
     monkeypatch.setattr(app.state.dashboard.p, 'dfo', direct)

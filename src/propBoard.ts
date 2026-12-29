@@ -1,6 +1,7 @@
 import { bestQuote, propLines, type PropLine, type Quote } from "./PlayerProps";
 import { countWindow, type AppearanceLog, statLine } from "./lineCounts";
 
+export const minimumOdds = -1500;
 export const markets = { shots: "Shots on goal", points: "Points", scorer: "Goals", assists: "Assists" };
 export type Market = keyof typeof markets;
 export type Side = "over" | "under";
@@ -41,6 +42,7 @@ export type BoardData = {
   games: Record<string, BoardGame>;
   players: Record<string, Skater>;
   books: Record<string, string>;
+  movement_books?: string[];
   ranks: Record<string, Record<"shots" | "goals", { rank: number | null; eligible: number }>>;
 };
 
@@ -62,6 +64,8 @@ function linesAt(frame: Frame, player: Skater, market: Market, books: BoardData[
         point,
         alternate: market.endsWith("_alternate"),
         quotes: prices
+          .filter(([key, , price, effective]) =>
+            (!book || key === book) && price >= minimumOdds && (effective ?? price) >= minimumOdds)
           .map(([bookmaker, side, price, effective_price, stale_at_capture]) => ({
             bookmaker,
             book: books[bookmaker] || bookmaker,
@@ -71,8 +75,7 @@ function linesAt(frame: Frame, player: Skater, market: Market, books: BoardData[
             stale_at_capture,
             market,
             updated_at: null,
-          }))
-          .filter((q) => !book || q.bookmaker === book),
+          })),
       }))
       .filter((l) => l.quotes.length);
   }
@@ -123,15 +126,19 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
   return Object.values(data.games).flatMap((game) =>
     game.ids.flatMap((pid) => {
       const player = data.players[pid];
-      const series = game.frames.map((frame) => {
-        const lines = linesAt(frame, player, market, data.books, book);
+      const read = (frame: Frame, key: string) => {
+        const lines = linesAt(frame, player, market, data.books, key);
         const available = lines.filter((l) => quoteFor(l, side));
         const main = available.find((l) => !l.alternate) || available[0];
         return { at: frame.at, lines, main };
-      });
-      const current = series.at(-1);
-      if (!current?.main) return [];
-      const firstMain = series.find((f) => f.main)?.main;
+      };
+      const latest = game.frames.at(-1);
+      if (!latest) return [];
+      const current = read(latest, book);
+      if (!current.main) return [];
+      const tracked = (data.movement_books ?? [])
+        .filter((key) => !book || book === key)
+        .map((key) => game.frames.map((frame) => read(frame, key)));
       const home = game.home === player.team;
       const opponent = home ? game.away : game.home;
       const defense =
@@ -143,15 +150,33 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
           const point = threshold(line);
           const spec = statLine(market, point)!;
           const values = player.log?.[spec.key];
-          const observations: { at: number; quote: Quote }[] = [];
-          for (const frame of series) {
-            const match = frame.lines.find((l) => threshold(l) === point);
-            const quote = match && quoteFor(match, side);
-            if (quote) observations.push({ at: frame.at, quote });
-          }
-          const quote = observations.at(-1)!.quote;
+          const quote = quoteFor(line, side)!;
           const price = implied(quote.price);
-          const change = observations.length > 1 ? price - implied(observations[0].quote.price) : null;
+          // Keep the live shopping quote independent of the same-book comparison.
+          let observations: { at: number; quote: Quote }[] = [];
+          let firstPoint = point;
+          for (const series of tracked) {
+            const last = series.at(-1)!;
+            const match = last.lines.find((l) => threshold(l) === point);
+            const source = match && quoteFor(match, side);
+            if (!source) continue;
+            const samples = series.flatMap((frame) => {
+              const target = frame.lines.find((l) => threshold(l) === point);
+              if (!target) return [];
+              const quotes = target.quotes.filter((q) => q.market === source.market);
+              const sample = quoteFor({ ...target, quotes }, side);
+              return sample ? [{ at: frame.at, quote: sample }] : [];
+            });
+            if (observations.length && samples.length === 1) continue;
+            observations = samples;
+            const firstMain = series.find((f) => f.main)?.main;
+            firstPoint = firstMain && match === last.main && quoteFor(firstMain, side)?.market === source.market
+              ? threshold(firstMain) : point;
+            if (samples.length > 1) break;
+          }
+          const change = observations.length > 1
+            ? implied(observations.at(-1)!.quote.price) - implied(observations[0].quote.price)
+            : null;
           const offers = comparison(
             allLines.find((l) => threshold(l) === point)!,
             side,
@@ -164,7 +189,8 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
             side,
             point,
             main: line === current.main,
-            firstPoint: firstMain && threshold(firstMain),
+            firstPoint,
+            movementBook: observations[0]?.quote.book,
             home,
             opponent,
             defense,

@@ -97,3 +97,134 @@ def test_odds_opt_in_caching_quota_and_secret_redaction(tmp_path,monkeypatch,mod
         assert 'SECRET_TEST_KEY' not in '\n'.join(store.db.iterdump())
         await store.close()
     asyncio.run(scenario())
+
+
+def test_recording_all_pairs_uses_only_existing_requests_and_preserves_started_prices(tmp_path, monkeypatch):
+    from backend.period_local import LocalResearch
+
+    monkeypatch.setattr(first_period_module, 'odds_configured', lambda: True)
+    monkeypatch.setattr(first_period_module, 'configured_bookmakers', lambda: ['pinnacle', 'draftkings', 'ballybet'])
+    g = game()
+    calls = []
+
+    class Fake:
+        async def nhl(self, path, ttl):
+            assert path == 'score/2026-12-20'
+            return Feed({'games': [g]}, 'NHL', path)
+
+    class Client:
+        exhausted_until = 0
+
+        async def request(self, path, params):
+            calls.append(path)
+            if path == '/events':
+                return [event()]
+            assert params['markets'] == 'totals_p1'
+            one = market()['bookmakers'][0]
+            return {**event(), 'bookmakers': [
+                {**one, 'key': 'draftkings'}, {**one, 'key': 'ballybet'}, {**one, 'key': 'pinnacle'},
+            ]}
+
+    async def scenario():
+        providers = Fake()
+        providers.store = Store(tmp_path / 'cache.db')
+        r = LocalResearch(tmp_path / 'local.db')
+        odds = FirstPeriodOdds(providers)
+        odds.client = Client()
+        odds.research = r
+        initial = await odds.refresh('2026-12-20')
+        gid = str(g['id'])
+        assert initial['prices'][gid]['bookmaker'] == 'pinnacle'
+        assert {p['book'] for p in r.history(g['id'])['pairs']} == {'pinnacle'}
+        assert r.db.execute('SELECT DISTINCT book FROM quotes').fetchall() == [('pinnacle',)]
+        assert r.history(g['id'])['pairs'][0]['latest']['forecast'] is None
+        legacy = {'prices': {gid: {**initial['prices'][gid], 'bookmaker': 'betrivers'}}}
+        providers.store.db.execute('UPDATE first_period_odds SET body=?', (json.dumps(legacy),))
+        providers.store.db.commit()
+        assert odds.cached('2026-12-20')['prices'] == initial['prices']
+        g['gameState'] = 'LIVE'
+        providers.store.db.execute('UPDATE first_period_odds SET fetched=0,attempted=0')
+        refreshed = await odds.refresh('2026-12-20')
+        assert initial['prices'] == refreshed['prices']
+        assert calls == ['/events', '/events/abc123/odds']
+        await r.close()
+        await providers.store.close()
+
+    asyncio.run(scenario())
+
+
+def test_best_1p_prices_use_same_line_fee_adjusted_payouts_and_real_pairs():
+    def book(key, over, under, point=1.5):
+        row = market(point)['bookmakers'][0]
+        row.update(key=key, title=key.title(), last_update=key + '-time')
+        for side, value in zip(row['markets'][0]['outcomes'], (over, under)):
+            side['price'] = value
+        return row
+
+    duplicate = book('fanatics', 175, -200)
+    duplicate['markets'][0]['outcomes'].append({'name': 'Over', 'price': 175, 'point': 1.5})
+    books = [book('prophetx', 102, -102), book('fanduel', 101, -110), duplicate,
+             book('pinnacle', 220, -260, 2.5), book('unrequested', 190, -230)]
+    allowed = ['fanduel', 'prophetx', 'pinnacle', 'fanatics']
+    price = market_price({'bookmakers': books}, allowed)
+    assert market_price({'bookmakers': books[::-1]}, allowed) == price
+    assert price['total'] == 1.5 and price['paired_books'] == 2
+    assert price['over'] == 101 and price['over_bookmaker'] == 'fanduel'
+    assert price['under'] == -102 and price['under_bookmaker'] == 'prophetx'
+    assert price['under_effective'] < -102
+    assert price['over_updated_at'] == 'fanduel-time' and price['under_updated_at'] == 'prophetx-time'
+    assert 'bookmaker' not in price
+    assert price['fair_over'] == pytest.approx((100 / 202 + (100 / 201) / (100 / 201 + 110 / 210)) / 2)
+
+
+def test_split_prices_upgrade_legacy_cache_and_replace_whole_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(first_period_module, 'odds_configured', lambda: True)
+    monkeypatch.setattr(first_period_module, 'configured_bookmakers', lambda: ['draftkings', 'pinnacle', 'fanduel'])
+    g = game()
+    gid = str(g['id'])
+    date = '2026-12-22'
+    calls = []
+
+    class Provider:
+        async def nhl(self, path, ttl):
+            return Feed({'games': [g]}, 'NHL', path)
+
+    class Client:
+        exhausted_until = 0
+
+        async def request(self, path, params):
+            calls.append(path)
+            if path == '/events':
+                return [event()]
+            return {**event(), **market()}
+
+    async def scenario():
+        from types import SimpleNamespace
+
+        provider = Provider()
+        provider.store = Store(tmp_path / 'cache.sqlite3')
+        odds = FirstPeriodOdds(provider)
+        odds.client = Client()
+        saved = first_period_module.market_pairs(market())[0]
+        other = dict(saved, bookmaker='pinnacle', name='Pinnacle', over=-120, under=110)
+        hidden = dict(saved, bookmaker='draftkings', name='DraftKings', over=130, under=125)
+        odds.research = SimpleNamespace(latest_prices=lambda game_id: [hidden, saved, other])
+        provider.store.db.execute('INSERT INTO first_period_odds VALUES(?,?,0,0,NULL)',
+                                  (date, json.dumps({'prices': {gid: saved}})))
+        initial = odds.cached(date)['prices'][gid]
+        assert initial['over_bookmaker'] == 'fanduel' and initial['under_bookmaker'] == 'pinnacle'
+        assert initial['paired_books'] == 2 and not calls
+        g['gameState'] = 'LIVE'
+        assert (await odds.refresh(date))['prices'][gid] == initial
+        odds.research = None
+        assert odds.cached(date)['prices'][gid] == initial and not calls
+        g['gameState'] = 'FUT'
+        provider.store.db.execute('UPDATE first_period_odds SET fetched=0,attempted=0')
+        refreshed = await odds.refresh(date)
+        assert 'quotes' not in refreshed
+        assert refreshed['prices'][gid]['bookmaker'] == 'fanduel'
+        assert refreshed['prices'][gid]['under'] == 100
+        assert calls == ['/events', '/events/abc123/odds']
+        await provider.store.close()
+
+    asyncio.run(scenario())

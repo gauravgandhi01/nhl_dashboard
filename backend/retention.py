@@ -40,6 +40,8 @@ def compact(store, *, vacuum=False, keep_cutoff=None):
             store, 'streak_snapshots',
             'cutoff < ? AND cutoff != ?' if keep_cutoff else 'cutoff < ?',
             (today, keep_cutoff) if keep_cutoff else (today,)),
+        'moneyline_openers': _delete_where(store, 'moneyline_openers', 'date < ?', (season_start,)),
+        'moneyline_movement': _delete_where(store, 'moneyline_movement', 'date < ?', (season_start,)),
         'moneyline_odds': _delete_where(store, 'moneyline_odds', 'date < ?', (season_start,)),
         'first_period_odds': _delete_where(store, 'first_period_odds', 'date < ?', (season_start,)),
         'player_prop_history': _delete_where(

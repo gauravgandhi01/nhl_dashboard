@@ -142,6 +142,7 @@ test("streaks current-season, partial, empty slate and failed provider states", 
   await page.route("**/api/streaks?*", (r) =>
     r.fulfill({ status: 503, json: { detail: "Provider unavailable" } }),
   );
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page
     .getByRole("button", { name: "Refresh streaks", exact: true })
     .click();

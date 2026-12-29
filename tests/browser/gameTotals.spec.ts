@@ -38,13 +38,15 @@ test("cards show a total with both prices and books without paid navigation requ
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/game-totals-${width}.png`, fullPage: true });
   }
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: "Refresh moneylines + totals", exact: true }).click();
   await expect.poll(() => posts).toBe(1);
   stale = true;
   game.state = "LIVE";
   await page.reload();
   await page.getByRole("button", { name: /^Started/ }).click();
-  await expect(page.locator(".total-status")).toHaveText("Stale · Pregame snapshot");
+  const pregame = page.getByRole("group", { name: "Pregame odds" });
+  await expect(pregame.locator(".total-price > span")).toHaveText(["+100", "-105"]);
   missing = true;
   game.state = "FUT";
   await page.reload();

@@ -58,3 +58,48 @@ def matchup_signals(game, team_id, schedule):
         flags.append({'id': 'losing_streak', 'label': f'Winning team / L{streak}',
                       'detail': f'Current-season regular-season record {wins}-{losses}-{ot_losses}; {streak} consecutive losses. Wins exceed all losses, including OT/SO. Results before this matchup only.'})
     return flags
+
+
+def flag_context(game, team_id, schedule, expected, shots):
+    """Pregame schedule and recent-first regular-season results. Missing stats keep their game slot."""
+    if game.get('gameScheduleState') in ('PPD', 'CNCL', 'CANCELLED', 'CANCELED'):
+        return None
+    selected = date.fromisoformat(game['gameDate'])
+    prior = {}
+    for g in schedule:
+        if (g.get('season') != game['season'] or g.get('id') in (None, game['id'])
+                or g.get('gameScheduleState') in ('PPD', 'CNCL', 'CANCELLED', 'CANCELED')
+                or g.get('gameState') not in ('FUT', 'PRE', 'LIVE', 'CRIT', 'OFF', 'FINAL')
+                or team_id not in (g.get('homeTeam', {}).get('id'), g.get('awayTeam', {}).get('id'))
+                or not g.get('gameDate') or g['gameDate'] >= game['gameDate']):
+            continue
+        prior[g['id']] = g
+    games = sorted(prior.values(), key=lambda g: (g['gameDate'], g['id']), reverse=True)
+    if not games:
+        return None
+    nights = [(selected - date.fromisoformat(g['gameDate'])).days for g in games[:3]]
+    road = 0
+    for g in games:
+        if g['awayTeam']['id'] != team_id:
+            break
+        road += 1
+    last = games[0]
+    extra = (last.get('gameOutcome') or {}).get('lastPeriodType')
+    overtime = (extra if nights[0] == 1 and last['gameState'] in ('FINAL', 'OFF')
+                and extra in ('OT', 'SO') else None)
+    results = []
+    for g in games:
+        if g.get('gameType') != 2 or g['gameState'] not in ('OFF', 'FINAL'):
+            continue
+        home = g['homeTeam']['id'] == team_id
+        team, opponent = (g['homeTeam'], g['awayTeam']) if home else (g['awayTeam'], g['homeTeam'])
+        gf, ga = number(team.get('score')), number(opponent.get('score'))
+        win = int(gf > ga) if gf is not None and ga is not None and gf != ga else None
+        # The winning shootout tally is included in the final score but isn't a shot on goal.
+        if win and (g.get('gameOutcome') or {}).get('lastPeriodType') == 'SO':
+            gf -= 1
+        xg = expected.get((team_id, g['id']), {})
+        sf = shots.get((team_id, g['id']))
+        results.append(dict(win=win, gf=gf if win is not None else None, shots=sf,
+                            xgf=number(xg.get('xGoalsFor')), xga=number(xg.get('xGoalsAgainst'))))
+    return dict(nights=nights, road=road, overtime=overtime, results=results)

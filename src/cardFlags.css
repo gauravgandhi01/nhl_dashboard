@@ -1,0 +1,159 @@
+.signal-more {
+  color: #c5cad3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.signal-more:hover { background: #353942; }
+/* Keep the gap inside the hover target so the list can be reached and scrolled. */
+.flag-preview {
+  position: fixed;
+  z-index: 35;
+  display: flex;
+  width: min(390px, calc(100vw - 24px));
+  padding-top: 6px;
+}
+.flag-preview.above { padding: 0 0 6px; }
+.flag-preview-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 1px solid #484d55;
+  border-radius: 7px;
+  background: #212328;
+  box-shadow: 0 8px 26px #0007;
+  color: #e8ebef;
+  font-size: 12px;
+}
+.flag-preview-panel header {
+  padding: 10px 12px;
+  font-weight: 550;
+  border-bottom: 1px solid #393d44;
+}
+.flag-preview-panel .flag-list { padding: 2px 12px; }
+.flag-preview-panel .flag-list > div { padding: 8px 0; gap: 10px; }
+.flag-preview-panel .flag-list p { margin: 2px 0 0; color: #b8c0cb; font-size: 11px; line-height: 1.45; }
+.game-time { container-type: inline-size; }
+@container (max-width: 300px) {
+  .status.live + .card-signals + .card-arrow { display: none; }
+  .card-signals { gap: 2px; }
+  .signal-icon { padding: 0 3px; gap: 2px; }
+}
+@container (max-width: 265px) {
+  .card-signals + .card-arrow { display: none; }
+  .card-signals { gap: 2px; }
+  .signal-icon { padding-inline: 2px; }
+}
+.flag-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.flag-settings-button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: #c0c8d2;
+  background: #1c1d20;
+  height: 28px;
+  padding-inline: 8px;
+  font-size: 10px;
+}
+.flag-settings-button:hover { color: white; }
+.flag-dialog {
+  box-sizing: border-box;
+  width: min(730px, calc(100vw - 24px));
+  padding: 0;
+  max-height: 90dvh;
+  color: #e8ebef;
+  background: #1b1d20;
+  border: 1px solid #41454d;
+  border-radius: 9px;
+  box-shadow: 0 16px 64px #0008;
+  font-size: 12px;
+  overflow: hidden;
+}
+.flag-dialog[open], .flag-dialog form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.flag-dialog::backdrop { background: #090a0cc4; }
+body:has(.flag-dialog[open]) { overflow: hidden; }
+.flag-dialog header, .flag-dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+}
+.flag-dialog header { border-bottom: 1px solid var(--border); justify-content: space-between; }
+.flag-dialog h2 { font-size: 16px; font-weight: 550; margin: 0; }
+.flag-dialog button {
+  background: #292c31;
+  color: #dce1e7;
+  font-size: 12px;
+  padding: 8px 12px;
+  border-radius: 5px;
+}
+.flag-dialog header button { padding: 6px; line-height: 0; background: transparent; }
+.flag-dialog footer { margin: 0; border-top: 1px solid var(--border); }
+.flag-dialog footer button:first-child { margin-right: auto; background: transparent; color: #b3bdc9; padding-inline: 0; }
+.flag-dialog footer button[type=submit] { color: #112620; background: var(--green); font-weight: 600; }
+.flag-dialog button:hover { filter: brightness(1.18); }
+.flag-options, .flag-list { padding: 14px 18px; overflow-y: auto; overscroll-behavior: contain; }
+.flag-dialog p { margin: 0; color: #adb5be; line-height: 1.5; font-size: 11px; }
+.flag-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 18px; }
+.flag-columns section { min-width: 0; }
+.flag-dialog h3 { color: var(--green); font-weight: 550; font-size: 13px; margin: 0 0 10px; }
+.flag-rule { border-top: 1px solid var(--border); padding: 10px 0; }
+.flag-toggle, .flag-input { display: flex; align-items: center; gap: 8px; }
+.flag-toggle { cursor: pointer; font-weight: 500; min-height: 20px; }
+.flag-toggle input { width: 14px; height: 14px; margin: 0; accent-color: var(--green); }
+.flag-input { color: #b6bdc6; justify-content: space-between; font-size: 11px; }
+.flag-input input {
+  width: 62px;
+  padding: 5px;
+  border: 1px solid #434851;
+  color: #edf1f6;
+  background: #131518;
+  border-radius: 4px;
+  font: 12px var(--mono);
+}
+.flag-input input:invalid { border-color: #dd937d; }
+.flag-windows { display: grid; gap: 5px; }
+.flag-columns section > .flag-windows { padding-bottom: 10px; }
+.flag-rule fieldset { border: none; margin: 6px 0 0 22px; padding: 0; min-width: 0; }
+.flag-rule fieldset:disabled { opacity: .48; }
+.flag-rule fieldset p { margin-top: 6px; }
+.flag-dialog.compact { width: min(420px, calc(100vw - 24px)); }
+.flag-list { padding-block: 4px; }
+.flag-list > div { padding: 12px 0; display: grid; grid-template-columns: 44px 1fr; gap: 12px; }
+.flag-list > div + div { border-top: 1px solid var(--border); }
+.flag-list .signal-icon { cursor: default; justify-content: center; }
+.flag-list strong { font-weight: 550; }
+.flag-list p { margin-top: 4px; }
+@media (max-width: 640px) {
+  .flag-columns { grid-template-columns: 1fr; gap: 18px; }
+  .flag-dialog header, .flag-dialog footer, .flag-options { padding-inline: 14px; }
+  .flag-input input { font-size: 16px; }
+  .flag-toggle { min-height: 24px; }
+  .flag-toolbar { width: 100%; gap: 6px; justify-content: space-between; }
+  .period-toolbar { gap: 6px; align-items: center; }
+  .period-toolbar .flag-toolbar { width: auto; flex: 1; }
+  .period-toolbar .segments button { padding-inline: 6px; }
+  .slate-toolbar .toolbar-right { gap: 5px; }
+  .slate-toolbar .slate-filter-toggles button, .slate-toolbar .refresh-trigger { padding-inline: 4px; }
+}
+/* Keep the filter row on one line even before the web font arrives. */
+@media (max-width: 400px) {
+  .slate-toolbar .slate-filter-toggles button, .slate-toolbar .refresh-trigger { padding-inline: 3px; }
+  .flag-toolbar .segments button { padding-inline: 8px; }
+}
+@media (max-width: 374px) {
+  .flag-settings-button span { display: none; }
+  .flag-toolbar .segments button { padding-inline: 7px; }
+  .slate-toolbar .refresh-trigger svg:first-child, .period-toolbar .refresh-trigger svg:first-child { display: none; }
+  .slate-toolbar .slate-filter-toggles button, .slate-toolbar .refresh-trigger { font-size: 9px; padding-inline: 2px; }
+}

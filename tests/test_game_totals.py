@@ -17,21 +17,21 @@ def book(key, line, over=-110, under=-110):
 
 def test_balanced_line_and_best_prices_keep_exact_threshold_and_provenance():
     event = {'bookmakers': [book('fanduel', 5.5, -180, 150), book('draftkings', 6.5, -105, -115),
-                           book('betmgm', 6.5, -115, -105)]}
+                           book('pinnacle', 6.5, -115, -105), book('betmgm', 6.5, 110, 110)]}
     result = total_price(event)
     assert result['total'] == 6.5
     assert result['fair_over'] == pytest.approx(.5)
     assert result['over'] == result['under'] == -105
     assert result['over_bookmaker'] == 'draftkings'
-    assert result['under_bookmaker'] == 'betmgm'
+    assert result['under_bookmaker'] == 'pinnacle'
     assert result['over_updated_at'] == '2026-10-03T10:00:00Z'
     assert result['paired_books'] == 2
 
 
 def test_consensus_is_median_of_same_book_pairs_not_cross_book_best_prices():
     event = {'bookmakers': [book('fanduel', 5.5, -110, -110),
-                           book('draftkings', 5.5, -200, 160), book('betmgm', 5.5, -180, 150),
-                           book('betrivers', 6.5, -115, -105)]}
+                           book('draftkings', 5.5, -200, 160), book('pinnacle', 5.5, -180, 150),
+                           book('novig', 6.5, -115, -105)]}
     assert total_price(event)['total'] == 6.5
 
 
@@ -66,7 +66,7 @@ def test_configured_books_fees_and_deterministic_ties():
     assert result['under_effective'] < result['under']
     event = {'bookmakers': [book('draftkings', 6.5), book('fanduel', 6)]}
     assert total_price(event)['total'] == 6
-    event['bookmakers'].append(book('betmgm', 6.5))
+    event['bookmakers'].append(book('pinnacle', 6.5))
     assert total_price(event)['total'] == 6.5
 
 

@@ -320,3 +320,178 @@ test("line, injury, and streak names open the player", async ({ page }) => {
   await expect(page).toHaveURL(new RegExp(`/players\\?date=${date}&player=7`));
   await expect(page.locator(".player-expanded")).toContainText("4/5");
 });
+
+test("slate keeps best sportsbook prices separate from sharp-book movement", async ({page})=>{
+  const game=slateGame(1,"TOR","BOS");
+  const calls:string[]=[];
+  await page.route("**/api/slate?*",route=>route.fulfill({json:{
+    date,games:[game],comparisons:{1:{away:cardSide("Likely"),home:cardSide("Likely")}}
+  }}));
+  await page.route("**/api/odds/**", route => {
+    const refreshed = route.request().method() === "POST";
+    return route.fulfill({json:{
+      date, manual_refresh_enabled:true, status:refreshed?"available":"not_loaded",
+      prices:refreshed?{1:[{
+        name:"Best available",bookmaker:"best",away:155,home:-145,
+        away_bookmaker:"novig",away_name:"Novig",home_bookmaker:"fanduel",home_name:"FanDuel"
+      }]}:{},
+      pinnacle_openers:refreshed?{1:{source:"first",away:130,home:-150}}:{},
+      totals:refreshed?{1:{total:6,over:110,under:-115,over_name:"Novig",under_name:"FanDuel"}}:{}
+    }});
+  });
+  await page.route("**/api/odds/moneyline/history/1",route=>{
+    calls.push(route.request().method());
+    const obs = (hour:string, away:number, home:number, total:number) => ({
+      at:date+"T"+hour+":00:00Z",last_at:date+"T"+hour+":00:00Z",away,home,total,over:105,under:-115
+    });
+    return route.fulfill({json:[
+      {key:"pinnacle",name:"Pinnacle",can_load_opener:true,observations:[obs("13",130,-150,6),obs("14",140,-160,6.5)]},
+      {key:"novig",name:"Novig",observations:[obs("14",155,-165,6)]},
+    ]});
+  });
+  await page.route("**/api/matchups/**",route=>route.fulfill({json:{
+    game,season_label:"2026-27",as_of:date,away:side("TOR",true),home:side("BOS",false),sources:[]
+  }}));
+  await page.goto("/?date="+date);
+  const card = page.locator(".game-card");
+  await expect(card).toBeVisible();
+  await expect(card.locator(".team-moneyline")).toHaveCount(0);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByRole("button", {name:"Refresh moneylines + totals"}).click();
+  await expect(card.locator(".team-moneyline")).toHaveText(["+155NV","-145FD"]);
+  await expect(card.getByLabel("Game total 6", {exact:true})).toBeVisible();
+  await expect(card.locator(".sharp-moneylines strong")).toHaveText(["+130", "-150"]);
+  await expect(card.locator(".sharp-moneylines span")).toHaveText("Pinnacle · First seen");
+  await expect(card.locator(".sharp-moneylines")).not.toContainText(/→|Latest/);
+  await expect(card).not.toContainText(/median|AM ET|PM ET/i);
+  await expect(card.locator('[title*="Updated"],[title*="Retrieved"]')).toHaveCount(0);
+  expect(calls).toEqual([]);
+  await card.click();
+  await page.getByText(/Pregame movement/).click();
+  await expect(page.locator(".movement-row")).toContainText("+130 → +140");
+  await expect(page.locator(".puck-panel tbody tr")).toHaveCount(2);
+  await expect(page.getByRole("img",{name:/win probability over time/})).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  const prices = page.locator(".movement-prices");
+  expect(await prices.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+  await page.getByLabel("Sportsbook",{exact:true}).selectOption("novig");
+  await expect(page.locator(".movement-row")).toContainText("+155");
+  await expect(page.locator(".puck-panel tbody tr")).toHaveCount(1);
+  await expect(page.getByRole("img",{name:/win probability over time/})).toHaveCount(0);
+  expect(calls).toEqual(["GET"]);
+  await page.route("**/api/odds/moneyline/openers/1",route=>{
+    calls.push(route.request().method());
+    return route.fulfill({json:[{
+      key:"pinnacle",name:"Pinnacle",
+      opener:{at:date+"T10:00:00Z",away:125,home:-145},
+      observations:[{at:date+"T14:00:00Z",last_at:date+"T14:00:00Z",away:140,home:-160,total:6.5,over:100,under:-110}]
+    }]});
+  });
+  await page.getByLabel("Sportsbook",{exact:true}).selectOption("pinnacle");
+  await page.getByRole("button",{name:/Load game openers/}).click();
+  await expect(page.locator(".movement-row")).toContainText("+125 → +140");
+  await expect(page.locator(".movement-row")).toContainText("Open → Latest");
+  await expect(page.getByRole("button",{name:/Load game openers/})).toHaveCount(0);
+  expect(calls).toEqual(["GET","POST"]);
+});
+
+test("moneyline flag identifies only the shortening side and updates with the best odds", async ({ page }) => {
+  const game = { ...slateGame(1, "EDM", "WSH"), start: "2099-12-29T00:00:00Z" };
+  const b2b = { id: "back_to_back", label: "B2B", detail: "Played last night" };
+  await page.route("**/api/slate?*", route => route.fulfill({ json: {
+    date, games: [game], comparisons: { 1: { away: cardSide("Likely", [b2b]), home: cardSide("Likely") } },
+  } }));
+  const markets = [
+    { away: 153, home: -160, source: "open" },  // WSH +2.2 pp
+    { away: 112, home: -122, source: "first" }, // EDM shortens as an underdog
+    { away: 140, home: -153, source: "open" },  // small movement
+    { away: 200, home: -151, source: "open" },  // only opponent lengthened
+    { away: 153, home: -160, source: "open", status: "stale" },
+    { away: 153, home: null, source: "open" },
+    { away: 153, home: -160, source: null },
+  ];
+  let index = 0;
+  await page.route("**/api/odds/moneyline**", route => {
+    if (route.request().method() === "POST") index++;
+    const { away, home, source, status } = markets[index];
+    return route.fulfill({ json: {
+      date, status: status || "available", manual_refresh_enabled: true,
+      prices: { 1: [{ bookmaker: "best", name: "Best available", away, home, away_name: "FanDuel", home_name: "Novig" }] },
+      pinnacle_openers: source ? { 1: { away: 136, home: -151, source } } : {},
+    } });
+  });
+  await page.goto("/?date=" + date);
+  const card = page.locator(".game-card");
+  const flag = card.locator(".signal-moneyline_move");
+  const refresh = page.getByRole("button", { name: "Refresh moneylines + totals" });
+  await expect(card.getByRole("img", { name: "EDM · B2B" })).toBeVisible();
+  await expect(flag).toHaveCount(1);
+  await card.getByRole("img", { name: "WSH · Moneyline shortened" }).hover();
+  await expect(flag.getByRole("tooltip")).toContainText("Pinnacle open -151 → best available -160 at Novig");
+  await expect(flag.getByRole("tooltip")).toContainText("2.2 percentage points");
+  await page.setViewportSize({ width: 375, height: 860 });
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await refresh.click();
+  await card.getByRole("img", { name: "EDM · Moneyline shortened" }).click();
+  await expect(flag.getByRole("tooltip")).toContainText("Pinnacle first seen +136 → best available +112 at FanDuel");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  for (const _ of markets.slice(2)) {
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refresh.click();
+    await expect(page.locator(".refresh-options [aria-busy=true]")).toHaveCount(0);
+    await expect(flag).toHaveCount(0);
+    await expect(card.getByRole("img", { name: "EDM · B2B" })).toBeVisible();
+  }
+  expect(index).toBe(markets.length - 1);
+});
+
+test("Daily Faceoff refresh checks just the selected date and updates the filtered slate", async ({ page }) => {
+  const posts: string[] = [];
+  let reads = 0;
+  await page.route("**/api/**", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === "POST") {
+      posts.push(url.pathname + url.search);
+      return route.fulfill({ json: { date, mode: "direct", status: posts.length === 1 ? "available" : "stale" } });
+    }
+    if (url.pathname !== "/api/slate") {
+      return route.fulfill({ json: { date, manual_refresh_enabled: false, prices: {} } });
+    }
+    reads++;
+    const away = cardSide(posts.length ? "Confirmed" : "Likely");
+    away.goalie.name = posts.length ? "New Starter" : "Earlier Report";
+    return route.fulfill({ json: {
+      date, games: [slateGame(1, "TOR", "BOS")], sources: [],
+      comparisons: { 1: { season_label: "2026-27", away, home: cardSide("Unknown") } },
+    } });
+  });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("/?date=" + date);
+  await expect(page.getByTitle("Earlier Report")).toBeVisible();
+  await page.getByRole("button", { name: "Confirmed starter" }).click();
+  await expect(page.locator(".game-card")).toHaveCount(0);
+  const trigger = page.getByRole("button", { name: "Refresh", exact: true });
+  const goalies = page.getByRole("button", { name: /starting goalies from Daily Faceoff/ });
+  await trigger.press("Enter");
+  await expect(goalies).toBeVisible();
+  await expect(page.getByRole("button", { name: /Refresh moneylines/ })).toHaveCount(0);
+  await goalies.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(goalies).toBeHidden();
+  await trigger.click();
+  await page.locator("main").click({ position: { x: 4, y: 4 } });
+  await expect(goalies).toBeHidden();
+  expect(posts).toEqual([]);
+  await trigger.click();
+  await goalies.click();
+  await expect(page.getByTitle("New Starter")).toBeVisible();
+  await expect(page.getByText("Starting goalies checked with Daily Faceoff.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirmed starter" })).toHaveAttribute("aria-pressed", "true");
+  await trigger.click();
+  await goalies.click();
+  await expect(page.getByText(/Keeping the last goalie report/)).toBeVisible();
+  await expect(page.getByTitle("New Starter")).toBeVisible();
+  expect(posts).toEqual(Array(2).fill("/api/starting-goalies/refresh?date=" + date));
+  expect(reads).toBe(2);
+});

@@ -59,7 +59,6 @@ export function oddsTone(price: number) {
   return "odds-long";
 }
 const shortBook: Record<string, string> = {
-  ballybet: "BA",
   betonlineag: "BO",
   draftkings: "DK",
   fanatics: "FN",
@@ -201,7 +200,7 @@ export function usePlayerProps(date: string, gameId?: number, enabled = true) {
 export function PropsRefreshButton({ state, gameId }: { state: PropsState; gameId?: number }) {
   if (!state.data?.manual_refresh_enabled) return null;
   return <RefreshButton
-    label="Player odds"
+    label="Player odds" detail="Uses credits"
     ariaLabel={gameId == null ? "Refresh slate player odds" : "Refresh game player odds"}
     description={`Fetch latest player odds for ${gameId == null ? "all games on this date" : "this game"}. Uses odds API credits.`}
     busy={state.busy}

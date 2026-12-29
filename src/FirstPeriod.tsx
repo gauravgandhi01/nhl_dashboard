@@ -1,16 +1,20 @@
+import { CardHeader, useFlagSettings } from "./CardFlags";
+import { matchupFlags, type FlagSide, type FlagSettings } from "./matchupFlags";
+import { BookHistory, visibleFirstPeriodBook, type Market } from "./PeriodResearch";
 import { ModelEvidence, ProjectionDetail, ProjectionStrip, type Model, type Projection } from "./FirstPeriodProjection";
-import { RefreshButton } from "./RefreshButton";
-import { useEffect, useState } from "react";
+import { RefreshButton, RefreshMenu } from "./RefreshButton";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
-  ArrowRight,
   RefreshCw,
   ArrowDown,
   ArrowUp,
 } from "lucide-react";
 import type { Game, Source, Stats, Starter, Team } from "./types";
 import { todayEt, formatDate, formatTimestamp } from "./dates";
+import { sportsbookCode } from "./Moneylines";
+import { isLive, useScores } from "./SlateScores";
 
 type Window = "season" | "last5" | "last10";
 type Windows = Record<Window, Stats>;
@@ -22,7 +26,7 @@ type Goalie = {
   windows: Windows;
   rank: GoalieRanks | null;
 };
-type Side = {
+type Side = FlagSide & {
   team: Team;
   windows: Windows;
   starter: Starter;
@@ -38,7 +42,9 @@ type Meeting = {
 };
 type Matchup = {
   projection?: Projection | null;
+  v1?: Projection | null;
   game: Game;
+  result?: Game["first_period_result"];
   away: Side;
   home: Side;
   h2h: { recent: Meeting[]; summary: Stats };
@@ -49,6 +55,8 @@ type Data = {
   season_label: string;
   previous_season: boolean;
   as_of: string;
+  score_refresh_seconds?: number | null;
+  scores_stale?: boolean;
   matchups: Matchup[];
   rankings: {
     id: number;
@@ -79,12 +87,14 @@ type Data = {
   error: string | null;
   stats_error: string | null;
 };
-type Price = {
-  name?: string;
-  total: number;
-  over: number;
-  under: number;
-  updated_at: string | null;
+type Price = Market & {
+  updated_at?: string | null;
+  over_name?: string;
+  under_name?: string;
+  over_updated_at?: string | null;
+  under_updated_at?: string | null;
+  over_effective?: number;
+  under_effective?: number;
 };
 type Odds = {
   prices: Record<string, Price>;
@@ -247,43 +257,65 @@ function Logo({ team }: { team: Team }) {
     />
   );
 }
-function Status({ game }: { game: Game }) {
-  if (game.schedule_state === "PPD")
-    return <span className="warning">Postponed</span>;
-  if (game.schedule_state === "CNCL")
-    return <span className="warning">Canceled</span>;
+const playable = (game: Game) => !["PPD", "CNCL", "CANCELED", "CANCELLED"].includes(game.schedule_state);
+
+function visiblePrice(odds: Odds | null, game: Game) {
+  const price = odds?.prices[String(game.id)];
+  if (!price || !visibleFirstPeriodBook(price.bookmaker, price.name)
+      || !visibleFirstPeriodBook(price.over_bookmaker, price.over_name)
+      || !visibleFirstPeriodBook(price.under_bookmaker, price.under_name)) return undefined;
+  return price;
+}
+
+function PeriodResult({ match, placeholder = false }: { match: Matchup; placeholder?: boolean }) {
+  const { game, result } = match;
+  const live = playable(game) && isLive(game) && game.period === 1 && !game.clock?.inIntermission;
+  const away = result?.away ?? (live ? game.away.score : null);
+  const home = result?.home ?? (live ? game.home.score : null);
+  if (away == null || home == null) return placeholder ? <span className="eyebrow">FIRST PERIOD</span> : null;
+  const outcome = result ? (away + home >= 2 ? "over" : "under") : null;
   return (
-    <span>
-      {new Date(game.start).toLocaleTimeString("en-US", {
-        timeZone: "America/New_York",
-        hour: "numeric",
-        minute: "2-digit",
-      })}{" "}
-      ET
+    <span
+      className={outcome ? `fp-result fp-result-${outcome}` : "fp-result"}
+      role="group"
+      aria-live="polite"
+      aria-label={`${outcome ? "First-period result" : "Live first-period score"}, ${game.away.abbrev} ${away}, ${game.home.abbrev} ${home}${outcome ? `, ${outcome} 1.5` : ""}`}
+    >
+      <strong aria-hidden="true">{away}–{home}</strong>
     </span>
   );
 }
+
 function PriceLine({ price }: { price?: Price }) {
-  const book = price?.name || "Market";
-  return (
-    <div
-      className="fp-price"
-      title={
-        price
-          ? `${book} updated ${timestamp(price.updated_at)}`
-          : "No matching first-period market"
-      }
-    >
-      <span>{book} 1P</span>
-      {price ? (
-        <>
-          <strong>{price.total}</strong>
-          <span>O {money(price.over)}</span>
-          <span>U {money(price.under)}</span>
-        </>
-      ) : (
+  if (!price) {
+    return (
+      <div className="fp-price" title="No matching first-period market">
+        <span>Market 1P</span>
         <span>Unavailable</span>
-      )}
+      </div>
+    );
+  }
+  const split = price.over_bookmaker !== price.under_bookmaker;
+  const key = price.over_bookmaker ?? price.bookmaker;
+  const book = price.over_name || price.name || key;
+  return (
+    <div className="fp-price" title="Best available prices at this total after configured fees">
+      <span>{split ? "1P" : `${book ? sportsbookCode(key, book) : "Market"} 1P`}</span>
+      <strong>{price.total}</strong>
+      {(["over", "under"] as const).map((side) => {
+        const id = price[`${side}_bookmaker`] ?? price.bookmaker;
+        const name = price[`${side}_name`] || price.name || id || "Market";
+        const effective = price[`${side}_effective`];
+        const fees = effective != null && Math.abs(effective - price[side]) > 0.5
+          ? ` Estimated odds after fees ${money(Math.round(effective))}.` : "";
+        const label = `${side === "over" ? "Over" : "Under"} ${price.total} ${money(price[side])} at ${name}`;
+        return (
+          <span key={side} aria-label={label} title={`${label}.${fees}`}>
+            {side === "over" ? "O" : "U"} {money(price[side])}
+            {split && <small> {sportsbookCode(id, name)}</small>}
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -372,6 +404,7 @@ function SeasonCountRank({ rank }: { rank: number | undefined }) {
   );
 }
 function PeriodCard({
+  settings,
   m,
   window,
   date,
@@ -379,6 +412,7 @@ function PeriodCard({
   ranks,
   seasonRanks,
 }: {
+  settings: FlagSettings;
   m: Matchup;
   window: Window;
   date: string;
@@ -404,15 +438,16 @@ function PeriodCard({
     sv: goalieRank(homeGoalie, "sv"),
     allow_pct: goalieRank(homeGoalie, "allow_pct"),
   };
+  const price = visiblePrice(odds, m.game);
+  const showProjection = [m.away, m.home].every(
+    ({ starter }) => starter.name?.trim() && (starter.status === "Confirmed" || starter.status === "Likely"),
+  );
   return (
     <Link
       className="game-card fp-card"
       to={`/first-period/matchups/${m.game.id}?date=${date}&window=${window}`}
     >
-      <div className="game-time">
-        <Status game={m.game} />
-        <ArrowRight size={14} />
-      </div>
+      <CardHeader game={m.game} signals={matchupFlags(m.game, m, settings)} />
       <div>
         <div className="card-matchup">
           <div>
@@ -420,14 +455,13 @@ function PeriodCard({
             <Logo team={m.game.away} />
             <strong>{m.game.away.abbrev}</strong>
           </div>
-          <span className="eyebrow">FIRST PERIOD</span>
+          <PeriodResult match={m} placeholder />
           <div>
             <SeasonCountRank rank={seasonRanks.get(m.game.home.id)} />
             <Logo team={m.game.home} />
             <strong>{m.game.home.abbrev}</strong>
           </div>
         </div>
-        {m.projection && !["PPD","CNCL"].includes(m.game.schedule_state) && <ProjectionStrip forecast={m.projection} />}
         <ComparisonRow
           label="1P goals for / G"
           a={a.gf_pg}
@@ -536,12 +570,13 @@ function PeriodCard({
           ranked
           rankTitle="League rank by first-period allow-1+ frequency among goalies with 1+ GP. Lower is better. Ties share a rank."
         />
-        {!["PPD", "CNCL"].includes(m.game.schedule_state) && (
-          <PriceLine
-            price={odds?.prices[String(m.game.id)]}
-          />
-        )}
       </div>
+      {playable(m.game) && (
+        <div className="fp-card-footer">
+          <PriceLine price={price} />
+          {showProjection && m.projection && <ProjectionStrip forecast={m.projection} />}
+        </div>
+      )}
     </Link>
   );
 }
@@ -1065,7 +1100,20 @@ function PeriodContent({
     error: oddsError,
     load: loadOdds,
   } = useOdds(oddsDate);
-  const match = data?.matchups?.[0];
+  const flags = useFlagSettings();
+  const scoreSlate = useMemo(() => data?.matchups ? {
+    date: data.date,
+    games: data.matchups.map(({ game, result }) => ({ ...game, first_period_result: result })),
+    score_refresh_seconds: data.score_refresh_seconds,
+    scores_stale: data.scores_stale,
+    error: data.error,
+  } : null, [data]);
+  const { games, stale } = useScores(scoreSlate);
+  const matchups = data?.matchups?.map((m, index) => ({
+    ...m, game: games[index], result: games[index].first_period_result,
+  })) ?? [];
+  const match = matchups[0];
+  const market = match ? visiblePrice(odds, match.game) : undefined;
   const oddsMeta = oddsMessage(odds, oddsError);
   return (
     <>
@@ -1087,30 +1135,35 @@ function PeriodContent({
               : "First Period"}
           </h1>
         </div>
+        {id && match && <PeriodResult match={match} />}
       </header>
-      <div className="toolbar">
-        <div className="segments" aria-label="First-period window">
-          {windows.map(([w, label]) => (
-            <button
-              key={w}
-              className={window === w ? "selected" : ""}
-              aria-pressed={window === w}
-              onClick={() => update("window", w)}
-            >
-              {label}
-            </button>
-          ))}
+      <div className="toolbar period-toolbar">
+        <div className="flag-toolbar">
+          <div className="segments" aria-label="First-period window">
+            {windows.map(([w, label]) => (
+              <button
+                key={w}
+                className={window === w ? "selected" : ""}
+                aria-pressed={window === w}
+                onClick={() => update("window", w)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {!id && flags.controls}
         </div>
-        <div className="toolbar-right refresh-actions" role="group" aria-label="Refresh data">
-          <RefreshButton label="Stats" ariaLabel="Refresh first-period statistics"
-            description="Reload first-period team and goalie stats. Cached sources refresh when due."
-            busy={busy} onClick={refresh} />
+        <RefreshMenu className="toolbar-right" key={oddsDate} goalieDate={oddsDate} stats={{
+          ariaLabel: "Refresh first-period statistics",
+          description: "Reload first-period team and goalie stats. Cached sources refresh when due.",
+          busy, onClick: refresh,
+        }}>
           {odds?.manual_refresh_enabled && (
-            <RefreshButton label="1P odds" ariaLabel="Refresh first-period odds"
+            <RefreshButton label="1P odds" detail="Uses credits" ariaLabel="Refresh first-period odds"
               description="Fetch latest first-period odds for all games on this date. Uses odds API credits."
               busy={oddsBusy} onClick={loadOdds} />
           )}
-        </div>
+        </RefreshMenu>
       </div>
       {oddsMeta && (
         <div className="fp-odds-meta">
@@ -1119,6 +1172,7 @@ function PeriodContent({
           </span>
         </div>
       )}
+      {stale && <div className="score-warning warning" role="status">Scores temporarily unavailable. Showing the last update.</div>}
       {!data && !error ? (
         <div className="loading-label" role="status">
           <RefreshCw size={14} className="spin" />
@@ -1153,11 +1207,19 @@ function PeriodContent({
                 team-game pairs excluded.
               </p>
             )}
+            {data.model?.warning && <p className="warning">{data.model.warning}</p>}
             {data.model && <ModelEvidence model={data.model} />}
             {id && match ? (
               <>
-                {match.projection && !["PPD","CNCL"].includes(match.game.schedule_state) && (
-                  <ProjectionDetail key={match.game.id} forecast={match.projection} away={match.away} home={match.home} />
+                {match.projection && playable(match.game) && (
+                  <ProjectionDetail key={match.game.id} forecast={match.projection} away={match.away} home={match.home}
+                    market={market} />
+                )}
+                {match.v1 && match.projection && <div className="fp-reference">
+                  <span>V1 reference · {f(match.v1.total)} goals · Over 1.5 {pct(100*match.v1.over)}</span>
+                </div>}
+                {data.model?.research && playable(match.game) && (
+                  <BookHistory id={match.game.id} refresh={odds?.retrieved_at} showOutcome={!match.result} />
                 )}
                 <div className="two-columns fp-details">
                   {[match.away, match.home].map((s) => (
@@ -1181,10 +1243,8 @@ function PeriodContent({
                     />
                   ))}
                 </div>
-                {!["PPD", "CNCL"].includes(match.game.schedule_state) && (
-                  <PriceLine
-                    price={odds?.prices[String(match.game.id)]}
-                  />
+                {playable(match.game) && (
+                  <PriceLine price={market} />
                 )}
                 <section className="fp-h2h">
                   <div className="section-heading">
@@ -1242,15 +1302,16 @@ function PeriodContent({
               </>
             ) : (
               <>
-                {data.matchups.length ? (
+                {matchups.length ? (
                   <div className="slate fp-slate">
                     {(() => {
                       const ranks = teamMetricRanks(data.rankings, window);
                       const seasonRanks = new Map(data.rankings.map((team) => [team.id, team.rank]));
-                      return data.matchups.map((m) => (
+                      return matchups.map((m) => (
                         <PeriodCard
                           key={m.game.id}
                           m={m}
+                          settings={flags.settings}
                           window={window}
                           date={date}
                           odds={odds}

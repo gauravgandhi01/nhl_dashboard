@@ -1,15 +1,18 @@
 """Opt-in first-period prices. Credential-bearing requests never enter the HTTP cache."""
 import asyncio
 import json
+import logging
+import sqlite3
 import time
 from datetime import datetime, timezone
 
 import httpx
 
 from .providers import TEAM_NAMES
-from .stats import normalized_name, number
+from .stats import normalized_name
+from .game_totals import best_at_line, paired_totals
 from .odds_client import OddsError, odds_client, odds_configured
-from .odds_config import configured_bookmakers, market_params, odds_scope
+from .odds_config import REMOVED_BOOKMAKERS, configured_bookmakers, market_params, odds_scope
 from .odds_policy import refresh_due
 
 BASE = 'https://api.the-odds-api.com/v4/sports/icehockey_nhl'
@@ -17,6 +20,7 @@ SOURCE = 'https://the-odds-api.com/liveapi/guides/v4/'
 # Explicit historical bookmaker naming; no fuzzy joins across identities.
 NAMES = {normalized_name(name): abbrev for abbrev, name in TEAM_NAMES.items()}
 NAMES.update({normalized_name('Utah Hockey Club'): 'UTA', normalized_name('St. Louis Blues'): 'STL'})
+HIDDEN_BOOKS = REMOVED_BOOKMAKERS | {'draftkings'}
 
 
 def event_game(event, games):
@@ -31,33 +35,33 @@ def event_game(event, games):
         return None
 
 
+def market_pairs(payload, allowed_books=None):
+    return list(paired_totals(payload, 'totals_p1', allowed_books))
+
+
 def market_price(payload, allowed_books=None):
-    allowed = set(allowed_books or [])
-    candidates = []
-    for book in payload.get('bookmakers', []):
-        key = book.get('key')
-        if allowed and key not in allowed:
-            continue
-        title = book.get('title') or key
-        for market in book.get('markets', []):
-            if market.get('key') != 'totals_p1':
-                continue
-            pairs = {}
-            for outcome in market.get('outcomes', []):
-                point, price = number(outcome.get('point')), number(outcome.get('price'))
-                name = outcome.get('name', '').lower()
-                if point is not None and point >= 0 and price is not None and abs(price) >= 100 and name in ['over', 'under']:
-                    pairs.setdefault(point, {})[name] = price
-            for point, prices in pairs.items():
-                if set(prices) == {'over', 'under'}:
-                    candidates.append({'total': point, **prices, 'bookmaker': key, 'name': title,
-                                       'updated_at': market.get('last_update') or book.get('last_update')})
-    return min(candidates, key=lambda r: (abs(r['total'] - 1.5), r['total'])) if candidates else None
+    return closest_market(market_pairs(payload, allowed_books))
+
+
+def closest_market(pairs):
+    if not pairs:
+        return None
+    point = min((p['total'] for p in pairs), key=lambda t: (abs(t - 1.5), t))
+    price = best_at_line([p for p in pairs if p['total'] == point])
+    if price['over_bookmaker'] == price['under_bookmaker']:
+        for field in ('bookmaker', 'name', 'updated_at'):
+            price[field] = price['over_' + field]
+    return price
+
+
+def visible_pairs(pairs, books):
+    return [p for p in pairs if p['bookmaker'] not in HIDDEN_BOOKS and (not books or p['bookmaker'] in books)]
 
 
 class FirstPeriodOdds:
     def __init__(self, providers):
         self.p = providers
+        self.research = None
         self.client = odds_client(providers.store)
         self.lock = asyncio.Lock()
         self.exhausted_until = 0
@@ -65,12 +69,28 @@ class FirstPeriodOdds:
             date TEXT PRIMARY KEY, body TEXT, fetched REAL, attempted REAL, error TEXT)''')
         self.p.store.db.commit()
 
+    def _quotes(self, data, books):
+        # Legacy caches kept just one book. Recover the last complete snapshot locally.
+        quotes = data.get('quotes', {})
+        for gid, price in data.get('prices', {}).items():
+            saved = []
+            if self.research:
+                try:
+                    saved = self.research.latest_prices(gid)
+                except sqlite3.Error:
+                    logging.exception('Could not read saved first-period quotes for %s', gid)
+            quotes[gid] = visible_pairs(saved, books) or [price]
+        return {gid: rows for gid, pairs in quotes.items() if (rows := visible_pairs(pairs, books))}
+
     def cached(self, date):
         row = self.p.store.db.execute('SELECT body,fetched,attempted,error FROM first_period_odds WHERE date=?', (date,)).fetchone()
         configured = odds_configured()
-        data = json.loads(row[0]) if row and row[0] else {'prices': {}}
+        data = json.loads(row[0]) if row and row[0] else {}
+        quotes = self._quotes(data, configured_bookmakers())
+        prices = {gid: closest_market(rows) for gid, rows in quotes.items()}
+        data.pop('quotes', None)
         fresh = bool(row and row[0] and time.time() - row[1] < 3600)
-        return {**data, 'date': date, 'configured': configured, 'source': SOURCE,
+        return {**data, 'prices': prices, 'date': date, 'configured': configured, 'source': SOURCE,
                 'retrieved_at': datetime.fromtimestamp(row[1], timezone.utc).isoformat() if row and row[1] else None,
                 'status': ('stale' if row[3] or not fresh else 'available') if row and row[0]
                           else 'not_configured' if not configured else 'unavailable' if row and row[3] else 'not_loaded',
@@ -94,7 +114,12 @@ class FirstPeriodOdds:
                 games = [g for g in schedule.data.get('games', [])
                          if g.get('gameState') in ['FUT', 'PRE'] and g.get('gameScheduleState') not in ['PPD', 'CNCL']
                          and datetime.fromisoformat(g['startTimeUTC'].replace('Z', '+00:00')).timestamp() > now]
-                prices = {}
+                valid = {str(g['id']) for g in schedule.data['games']
+                         if g.get('gameScheduleState') not in ['PPD', 'CNCL']}
+                books = configured_bookmakers()
+                previous = self._quotes(json.loads(row[0]), books) if row and row[0] else {}
+                quotes = {gid: rows for gid, rows in previous.items() if gid in valid}
+                by_id = {g['id']: g for g in games}
                 if games:
                     async def request(path, params=None):
                         try:
@@ -125,11 +150,31 @@ class FirstPeriodOdds:
                             {'markets': 'totals_p1', 'oddsFormat': 'american'}))
                         if not isinstance(body, dict) or body.get('id') != eid or event_game(body, games) is None or event_game(body, games)['id'] != gid:
                             continue
-                        price = market_price(body, configured_bookmakers())
-                        if price:
-                            prices[str(gid)] = price
+                        received = time.time()
+                        game = by_id[gid]
+                        cutoff = min(datetime.fromisoformat(x.replace('Z', '+00:00')).timestamp()
+                                     for x in [game['startTimeUTC'], e['commence_time'], body['commence_time']])
+                        if received >= cutoff:
+                            continue
+                        pairs = market_pairs(body, books)
+                        if pairs:
+                            # Replace the whole snapshot so a book that disappeared cannot win a side.
+                            if eligible := visible_pairs(pairs, books):
+                                quotes[str(gid)] = eligible
+                            if self.research:
+                                try:
+                                    forecast = await self.research.snapshot(self.p, game)
+                                except Exception:
+                                    logging.exception('First-period forecast unavailable for %s', gid)
+                                    forecast = None
+                                if time.time() >= cutoff:
+                                    forecast = None
+                                try:
+                                    self.research.observe(game, received, pairs, forecast)
+                                except Exception:
+                                    logging.exception('Could not archive first-period prices for %s', gid)
                 self.p.store.db.execute('INSERT OR REPLACE INTO first_period_odds VALUES(?,?,?,?,NULL)',
-                                        (date, json.dumps({'prices': prices, 'odds_scope': odds_scope()}), now, now))
+                                        (date, json.dumps({'quotes': quotes, 'odds_scope': odds_scope()}), now, now))
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
                 # Never stringify HTTP exceptions: their URLs contain the API key.
                 error = str(exc) if isinstance(exc, OddsError) else 'Odds quota exhausted' if time.time() < self.exhausted_until else 'Odds unavailable; check configuration or provider availability'

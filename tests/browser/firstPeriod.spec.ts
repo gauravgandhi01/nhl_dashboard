@@ -151,6 +151,7 @@ test("first-period empty date, schedule outage, postponed games and automatic od
   ).toBeVisible();
   expect(oddsCalls).toBe(1);
   data.matchups = [];
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page
     .getByRole("button", { name: "Refresh first-period statistics" })
     .click();
@@ -160,10 +161,76 @@ test("first-period empty date, schedule outage, postponed games and automatic od
   await page.route("**/api/first-period?*", (r) =>
     r.fulfill({ json: { error: "NHL schedule unavailable", sources: [] } }),
   );
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page
     .getByRole("button", { name: "Refresh first-period statistics" })
     .click();
   await expect(
     page.getByRole("heading", { name: "First period unavailable" }),
   ).toBeVisible();
+});
+
+test("the slate and matchup follow the first-period score without refreshing stats or odds", async ({ page, request }) => {
+  const date = "2026-09-26";
+  const response = await request.get(`/api/first-period?date=${date}`);
+  const initial = await response.json();
+  const fixture = initial.matchups[0];
+  const live = {
+    ...fixture.game, state: "LIVE", period: 1, schedule_state: "OK",
+    clock: { timeRemaining: "12:00", inIntermission: false },
+    away: { ...fixture.game.away, score: 0 }, home: { ...fixture.game.home, score: 1 },
+  };
+  const intermission = {
+    ...live, away: { ...live.away, score: 1 },
+    clock: { timeRemaining: "00:00", inIntermission: true },
+    first_period_result: { away: 1, home: 1 },
+  };
+  const second = {
+    ...intermission, period: 2, clock: { timeRemaining: "19:00", inIntermission: false },
+    home: { ...live.home, score: 2 }, first_period_result: null,
+  };
+  const final = { ...second, state: "OFF", period: 3, first_period_result: { away: 1, home: 0 } };
+  let statsCalls = 0;
+  let oddsCalls = 0;
+  let scoreCalls = 0;
+  await page.clock.install();
+  await page.route("**/api/first-period**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/first-period/odds") {
+      oddsCalls += 1;
+      return route.fulfill({ json: { prices: {}, status: "ready" } });
+    }
+    statsCalls += 1;
+    return route.fulfill({ json: {
+      ...initial, model: undefined, build: { status: "ready" }, score_refresh_seconds: 20,
+      matchups: [{ ...fixture, game: live, result: null }],
+    } });
+  });
+  await page.route("**/api/scores?*", (route) => {
+    const snapshot = [intermission, second, final][scoreCalls++];
+    return route.fulfill({ json: { date, games: [snapshot], score_refresh_seconds: snapshot === final ? null : 20 } });
+  });
+
+  for (const path of ["/first-period", `/first-period/matchups/${live.id}`]) {
+    statsCalls = oddsCalls = scoreCalls = 0;
+    await page.goto(`${path}?date=${date}`);
+    const score = page.locator(".fp-result");
+    await expect(score).toHaveText("0–1");
+    await expect(score).toHaveAccessibleName(/Live first-period score/);
+    await expect(score).toHaveClass("fp-result");
+    await page.clock.fastForward(21000);
+    await expect(score).toHaveText("1–1");
+    await expect(score).toHaveClass("fp-result fp-result-over");
+    await page.clock.fastForward(21000);
+    await expect.poll(() => scoreCalls).toBe(2);
+    if (path === "/first-period") await expect(page.locator(".fp-card .status")).toHaveText("Live · P2 · 19:00");
+    await expect(score).toHaveText("1–1");
+    await page.clock.fastForward(21000);
+    await expect(score).toHaveText("1–0");
+    await expect(score).toHaveClass("fp-result fp-result-under");
+    await page.clock.fastForward(120000);
+    expect(scoreCalls).toBe(3);
+    expect(statsCalls).toBe(1);
+    expect(oddsCalls).toBe(1);
+  }
 });

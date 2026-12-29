@@ -3,12 +3,14 @@ import { Link, useSearchParams } from "react-router-dom";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Search, Star } from "lucide-react";
 import { et, formatTimestamp, todayEt } from "./dates";
 import { american, type Quote } from "./PlayerProps";
-import { RefreshButton } from "./RefreshButton";
+import { RefreshButton, RefreshMenu } from "./RefreshButton";
+import { TeamLogo } from "./TeamLogo";
 import { gameLogRows } from "./lineCounts";
 import {
   buildRows,
   implied,
   markets,
+  minimumOdds,
   type BoardData,
   type BoardGame,
   type BoardRow,
@@ -16,6 +18,7 @@ import {
   type Side,
 } from "./propBoard";
 import "./props.css";
+import { Deployment } from "./PuckMarkets";
 
 const pct = (n?: number | null) => (n == null ? "—" : n.toFixed(1) + "%");
 const shift = (n: number) => (n > 0 ? "+" : "") + n.toFixed(1) + " pp";
@@ -36,7 +39,8 @@ const gameLabel = (g: BoardGame) =>
         : time.format(new Date(g.start));
 const columns = {
   player: "Player",
-  game: "Matchup",
+  game: "Opp.",
+  defense: "Opp. rank",
   point: "Line",
   over: "Over",
   under: "Under",
@@ -46,9 +50,9 @@ const columns = {
   last5: "L5",
   last10: "L10",
   season: "Season",
-  defense: "Opp. rank",
 };
 type Sort = keyof typeof columns;
+const tableColumns = (Object.keys(columns) as Sort[]).filter((key) => key !== "fair");
 function value(row: BoardRow, sort: Sort) {
   switch (sort) {
     case "player":
@@ -98,6 +102,26 @@ function Price({ quote }: { quote?: Quote }) {
       <strong>{american(quote.price)}</strong>
       <small>{quote.book}</small>
     </span>
+  );
+}
+function OpponentRank({ row }: { row: BoardRow }) {
+  const { rank, eligible } = row.defense ?? {};
+  const shots = row.market === "shots";
+  const metric = shots ? "shots" : "goals";
+  const available = rank != null && eligible != null && rank > 0 && rank <= eligible;
+  // Center each rank in its share of the league so both ends get equal weight.
+  const fraction = available ? (rank - 0.5) / eligible : 0.5;
+  const band = fraction < 0.2 ? "rank-bad" : fraction < 0.4 ? "rank-poor"
+    : fraction <= 0.6 ? "neutral" : fraction <= 0.8 ? "rank-good" : "rank-elite";
+  const outlook = band === "neutral" ? "Middle of the league" : fraction < 0.5 ? "Weak defense" : "Strong defense";
+  const title = available
+    ? `${row.opponent} ranks #${rank} of ${eligible} in ${metric} allowed per game, most first. ${outlook} on this measure.`
+    : `${row.opponent} · No rank available for ${metric} allowed per game.`;
+  return (
+    <td className="pb-rank" title={title} aria-label={title}>
+      <strong className={`pb-rank-badge ${band}`}>{available ? "#" + rank : "—"}</strong>
+      <small>{shots ? "SA/G" : "GA/G"}</small>
+    </td>
   );
 }
 function Hits({ hit }: { hit: BoardRow["last5"] }) {
@@ -162,18 +186,27 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
         </h3>
         {log?.rows.length ? (
           <>
-            <p>Last {log.rows.length} appearances · newest first</p>
+            <p>
+              Last {log.rows.length}{row.market !== "shots" && " appearances"} · newest first
+              {row.market === "shots" && <span title="MoneyPuck individual shot attempts at all strengths, including missed and blocked shots"> · Attempts below SOG</span>}
+            </p>
             <div className="pb-log">
               {log.rows.map(({ value, where, opponent }, i) => {
                 const hit = value != null && (row.side === "over" ? value > row.point : value < row.point);
+                const attempts = row.player.log?.shot_attempts?.[i];
                 return (
                   <div key={i}>
                     <b className={hit ? "hit" : value === row.point || value == null ? "" : "miss"}>
                       {value ?? "–"}
                     </b>
-                    <small>
+                    {row.market === "shots" && (
+                      <small className="pb-attempts" title={attempts == null ? "Shot attempts unavailable" : `${attempts} shot attempts`}>
+                        {attempts ?? "–"}
+                      </small>
+                    )}
+                    <small className="pb-opponent">
                       {where}
-                      {opponent || "–"}
+                      {opponent ? <TeamLogo team={opponent} /> : "–"}
                     </small>
                   </div>
                 );
@@ -190,15 +223,18 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
         )}
         <Link to={`/players?date=${date}&player=${row.player.id}`}>Player stats ↗</Link>
         <Link to={`/matchups/${row.game.game_id}?date=${date}`}>Matchup ↗</Link>
+        <Deployment key={row.player.team+date} team={row.player.team} date={date} player={row.player.id} />
       </section>
       <section>
         <h3>
-          Price history · {row.side} {row.point}
+          Price history · {row.movementBook || "Sharp books"} · {row.side} {row.point}
         </h3>
         {obs.length > 1 ? (
           <Trend row={row} />
-        ) : (
+        ) : obs.length ? (
           <p>One observation saved. Movement appears after the next matching quote.</p>
+        ) : (
+          <p>No matching sharp-book price for this selection.</p>
         )}
         {obs.map(({ at, quote }, i) => (
           <div key={at} className="pb-observation">
@@ -392,6 +428,15 @@ function Board({ date }: { date: string }) {
     setSort(key);
     setAsc(sort === key ? !asc : ["player", "game", "point", "defense"].includes(key));
   }
+  function sortButton(key: Sort) {
+    return (
+      <button onClick={() => order(key)} className={sort === key ? "pb-sorted" : undefined}>
+        {columns[key]}
+        {sort === key && (asc ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
+      </button>
+    );
+  }
+  const sortedColumn = sort === "fair" ? "implied" : sort;
   const all = useMemo(() => (data ? buildRows(data, market, side, book) : []), [data, market, side, book]);
   const games = Object.values(data?.games || {});
   const selected = games.filter((g) => !game || String(g.game_id) === game);
@@ -453,9 +498,9 @@ function Board({ date }: { date: string }) {
             )}
           </p>
         </div>
-        <div className="pb-actions">
+        <RefreshMenu className="pb-actions">
           <RefreshButton
-            label="Read cache"
+            label="Read cache" ariaLabel="Read cache"
             description="Reload saved odds and stats without spending odds credits"
             busy={busy === "read"}
             disabled={!!busy}
@@ -472,14 +517,16 @@ function Board({ date }: { date: string }) {
           )}
           {data?.manual_refresh_enabled && data.configured && !!credits && (
             <RefreshButton
-              label={`Refresh ${game ? "game" : "slate"} odds · ≤${credits} credits`}
+              label={game ? "Game odds" : "Slate odds"}
+              detail={`≤${credits} credits`}
+              ariaLabel={`Refresh ${game ? "game" : "slate"} odds · ≤${credits} credits`}
               description={`Request new prices for ${eligible} eligible games. Uses odds API credits.`}
               busy={busy === "odds"}
               disabled={!!busy}
               onClick={() => void load("odds", game)}
             />
           )}
-        </div>
+        </RefreshMenu>
       </header>
       {status && (
         <p className="warning" role="alert">
@@ -595,7 +642,7 @@ function Board({ date }: { date: string }) {
             ))}
           </select>
           <select aria-label="Minimum odds" value={price} onChange={(e) => setPrice(e.target.value)}>
-            <option value="">Any odds</option>
+            <option value="">≥ {american(minimumOdds)}</option>
             {[-250, -200, -150, -125, 100, 125, 150, 200, 300].map((n) => (
               <option key={n} value={n}>
                 ≥ {american(n)}
@@ -622,19 +669,24 @@ function Board({ date }: { date: string }) {
             forecasts.
           </p>
           <p>
-            Best odds favor quotes fresh at capture, then the highest payout after configured fees. Implied
+            Prices shorter than {american(minimumOdds)} before or after fees are excluded.
+            Best odds favor fresh quotes, then the highest payout after fees. Implied
             uses the displayed American price. No-vig is the median across books after removing the margin
             from each matching pair.
           </p>
           <p>
-            Move shows the change in implied probability in percentage points since the first saved price for
-            this side and line. Best odds can switch books. Choose a sportsbook to isolate it. A lock marks a
-            saved price after puck drop.
+            Move compares the same side and line at one sharp book, in percentage points since first seen.
+            Choose a sportsbook to isolate it. Best odds include all available books. A lock marks a saved
+            price after puck drop.
           </p>
           <p>
-            Main lines favor standard markets and the most widely offered standard shot line. Opponent rank 1
-            allows the most shots per game for shots, or goals per game for all scoring markets. Expand a
+            Main lines favor standard markets and the most widely offered standard shot line. Expand a
             player for more detail.
+          </p>
+          <p>
+            Opponent rank #1 allows the most shots per game (SA/G) for shots, or goals per game (GA/G)
+            for points, goals and assists. Red means the opponent allows more, green means it allows
+            fewer, and gray marks the middle. Colors stay the same for Over and Under.
           </p>
         </details>
       </div>
@@ -654,16 +706,14 @@ function Board({ date }: { date: string }) {
         <table className="pb-table">
           <thead>
             <tr>
-              {(Object.keys(columns) as Sort[]).map((key) => (
+              {tableColumns.map((key) => (
                 <th
                   key={key}
-                  aria-sort={sort === key ? (asc ? "ascending" : "descending") : undefined}
-                  className={key === side ? "pb-selected" : ""}
+                  aria-sort={sortedColumn === key ? (asc ? "ascending" : "descending") : undefined}
+                  className={key === "implied" ? "pb-probabilities" : key === side ? "pb-selected" : ""}
                 >
-                  <button onClick={() => order(key)}>
-                    {columns[key]}
-                    {sort === key && (asc ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
-                  </button>
+                  {sortButton(key)}
+                  {key === "implied" && sortButton("fair")}
                 </th>
               ))}
             </tr>
@@ -700,10 +750,11 @@ function Board({ date }: { date: string }) {
                           }}
                         >
                           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                          <TeamLogo team={row.player.team} />
                           <span>
                             {row.player.name}
                             <small>
-                              {row.player.team} · {row.player.position || "–"}
+                              {row.player.position || "–"}
                               {row.player.needs_log && " · Check log"}
                             </small>
                           </span>
@@ -711,9 +762,12 @@ function Board({ date }: { date: string }) {
                       </div>
                     </td>
                     <td className="pb-game" title={"Odds saved " + formatTimestamp(row.game.retrieved_at)}>
-                      {row.home ? "vs" : "@"} {row.opponent}
+                      <span className="pb-opponent">
+                        {row.home ? "vs" : "@"} <TeamLogo team={row.opponent} />
+                      </span>
                       <small>{gameLabel(row.game)}</small>
                     </td>
+                    <OpponentRank row={row} />
                     <td className="pb-line" data-label="Line">
                       <strong>{row.point}</strong>
                       {move && <small>from {row.firstPoint}</small>}
@@ -727,9 +781,11 @@ function Board({ date }: { date: string }) {
                         <Price quote={row[s]} />
                       </td>
                     ))}
-                    <td data-label="Implied">{pct(row.implied)}</td>
-                    <td data-label="No-vig" title={row.fair.n + " paired books"}>
-                      {pct(row.fair.value)}
+                    <td className="pb-probabilities" data-label="Implied / No-vig">
+                      <span title="Implied probability">{pct(row.implied)}</span>
+                      <small title={`No-vig · ${row.fair.n} paired ${row.fair.n === 1 ? "book" : "books"}`}>
+                        {pct(row.fair.value)}
+                      </small>
                     </td>
                     <td
                       data-label="Move"
@@ -739,9 +795,10 @@ function Board({ date }: { date: string }) {
                           ? row.observations
                               .map((o) => stamp(o.at) + " · " + o.quote.book + " " + american(o.quote.price))
                               .join("\n")
-                          : "One observation saved"
+                          : row.movementBook ? "One observation saved" : "No matching sharp-book price"
                       }
                     >
+                      {(move || row.change != null) && <small>{row.movementBook}</small>}
                       {row.change == null ? (
                         "—"
                       ) : (
@@ -756,21 +813,10 @@ function Board({ date }: { date: string }) {
                         <Hits hit={row[k]} />
                       </td>
                     ))}
-                    <td
-                      data-label="Opp. rank"
-                      title={
-                        market === "shots"
-                          ? "Shots allowed per game, most first"
-                          : "Goals allowed per game, most first"
-                      }
-                    >
-                      {row.defense?.rank ? "#" + row.defense.rank : "—"}
-                      <small>{market === "shots" ? "SA/G" : "GA/G"}</small>
-                    </td>
                   </tr>
                   {open && (
                     <tr className="pb-open">
-                      <td colSpan={12}>
+                      <td colSpan={tableColumns.length}>
                         <Detail row={row} date={date} />
                       </td>
                     </tr>

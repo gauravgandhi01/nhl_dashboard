@@ -3,6 +3,7 @@ export type AppearanceLog = {
   assists: (number | null)[];
   points: (number | null)[];
   shots: (number | null)[];
+  shot_attempts?: (number | null)[];
   opponents?: (string | null)[];
   home?: (boolean | null)[];
 };

@@ -2,8 +2,8 @@ import { test, expect } from "@playwright/test";
 
 const slateDate = "2026-09-26";
 
-test("signal flags identify the team and reveal their reasons on desktop and mobile", async ({
-  page,
+test("matchup flag icons are visible together and reveal their own reasons", async ({
+  browser,
   request,
 }) => {
   const response = await request.get(`/api/slate?date=${slateDate}`);
@@ -38,31 +38,42 @@ test("signal flags identify the team and reveal their reasons on desktop and mob
     away: { ...comparison.away, signals: [] },
     home: { ...comparison.home, signals: [] },
   };
-  await page.route("**/api/slate?*", (route) => route.fulfill({ json: slate }));
   for (const width of [1440, 375]) {
-    await page.setViewportSize({ width, height: 900 });
+    const hasTouch = width === 375;
+    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch });
+    await page.route("**/api/slate?*", (route) => route.fulfill({ json: slate }));
     await page.goto(`/?date=${slateDate}`);
-    await expect(page.locator(".signal-flag")).toHaveCount(3);
-    await expect(page.locator(".signal-back_to_back")).toContainText(
-      game.away.abbrev,
-    );
-    await expect(page.locator(".signal-losing_streak")).toContainText(
-      game.home.abbrev,
-    );
     const flags = page.locator(".card-signals");
-    await expect(flags).toContainText("3 flags");
+    const backToBack = flags.getByRole("img", { name: `${game.away.abbrev} · B2B` });
+    const goalie = flags.getByRole("img", { name: `${game.away.abbrev} · Goalie 4 NHL GP` });
+    const streak = flags.getByRole("img", { name: `${game.home.abbrev} · Winning team / L3` });
+    await expect(flags).toHaveCount(1);
+    await expect(backToBack.locator("svg")).toBeVisible();
+    await expect(goalie.locator("svg")).toBeVisible();
+    await expect(streak.locator("svg")).toBeVisible();
+    await expect(flags.getByRole("tooltip")).toHaveCount(0);
     const offsets = await page.locator(".game-card").evaluateAll(cards =>
       cards.map(card => card.querySelector(".card-metric")!.getBoundingClientRect().top - card.getBoundingClientRect().top),
     );
     expect(Math.abs(offsets[0] - offsets[1])).toBeLessThanOrEqual(1);
-    await flags.focus();
-    await expect(flags.getByRole("tooltip")).toBeVisible();
-    await expect(flags.getByRole("tooltip")).toContainText("Confirmed starter has 4 career NHL appearances.");
-    await page.keyboard.press("Escape");
-    await expect(flags.getByRole("tooltip")).toBeHidden();
-    await flags.click();
+    const tooltip = flags.getByRole("tooltip");
+    if (hasTouch) {
+      await goalie.tap();
+      await expect(tooltip).toContainText("Confirmed starter has 4 career NHL appearances.");
+      await streak.tap();
+      await expect(tooltip).toContainText("Winning record with three consecutive losses");
+    } else {
+      await backToBack.focus();
+      await expect(tooltip).toContainText("Second night of a back-to-back.");
+      await page.keyboard.press("Tab");
+      await expect(goalie).toBeFocused();
+      await expect(tooltip).toContainText("Confirmed starter has 4 career NHL appearances.");
+      await page.keyboard.press("Escape");
+      await expect(tooltip).toHaveCount(0);
+      await streak.hover();
+      await expect(tooltip).toContainText("Winning record with three consecutive losses");
+    }
     await expect(page).toHaveURL(`/?date=${slateDate}`);
-    await expect(flags.getByRole("tooltip")).toBeVisible();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -71,6 +82,7 @@ test("signal flags identify the team and reveal their reasons on desktop and mob
     await page.screenshot({
       path: `test-results/signals-fixture-${width}.png`,
     });
+    await page.close();
   }
 });
 
@@ -100,6 +112,7 @@ test("desktop slate, matchup controls, lineup, and back navigation", async ({
   await expect(page.locator(".game-card").first()).not.toContainText("Games");
   await expect(page.locator(".game-card").first()).toContainText("L5 form");
   await expect(page.locator(".game-card").first()).toContainText("GSAx");
+  await expect(page.locator(".game-card").first()).not.toContainText(/goaltending|season|moneypuck/i);
   await expect(
     page.locator(".game-card").first().locator(".card-form"),
   ).toHaveCount(2);
@@ -187,10 +200,18 @@ test("slate defaults to upcoming and filters started games", async ({
     page.getByRole("button", { name: /Upcoming/i }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".game-card")).toHaveCount(1);
-  await page.getByRole("button", { name: /Started/i }).click();
-  await expect(page.locator(".game-card")).toHaveCount(2);
+  const started = page.getByRole("button", { name: /Started/i });
+  await expect(started.locator(".count")).toHaveText("1");
+  await started.click();
+  await expect(page.locator(".game-card")).toHaveCount(1);
+  await expect(page.locator(".game-card .status")).toContainText("Live");
   await page.getByRole("button", { name: /Final/i }).click();
   await expect(page.locator(".game-card")).toHaveCount(1);
+  await expect(page.locator(".game-card .status")).toContainText("Final");
+  slate.games = [games[2]];
+  await page.reload();
+  await expect(page.getByRole("button", { name: /Final/i })).toHaveAttribute("aria-pressed", "true");
+  await expect(started.locator(".count")).toHaveText("0");
 });
 
 test("phone layout has no page overflow and controls remain usable", async ({
@@ -198,7 +219,7 @@ test("phone layout has no page overflow and controls remain usable", async ({
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`/?date=${slateDate}`);
-  await page.getByRole("button", { name: /Started/i }).click();
+  await page.getByRole("button", { name: /Final/i }).click();
   await expect(page.locator(".game-card").first()).toBeVisible();
   const firstCard = await page.locator(".game-card").nth(0).boundingBox();
   const secondCard = await page.locator(".game-card").nth(1).boundingBox();
@@ -267,6 +288,7 @@ test("empty date, source outage, and keyboard navigation", async ({ page }) => {
       },
     }),
   );
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: "Refresh games" }).click();
   await expect(
     page.getByRole("heading", { name: "Games unavailable" }),
@@ -292,6 +314,7 @@ test("moneyline refresh button posts for fresh odds", async ({ page, request }) 
     return route.fulfill({ json: payload });
   });
   await page.goto(`/?date=${slateDate}`);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: "Refresh moneylines" }).click();
   await expect.poll(() => posts).toBe(1);
 });

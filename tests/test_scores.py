@@ -13,14 +13,16 @@ def game(state='LIVE'):
 
 
 def test_scoring_summary_preserves_order_duplicates_and_unassisted_goals():
-    goal = {'name': {'default': 'A. Player'}, 'teamAbbrev': 'BOS',
-            'assists': [{'name': {'default': 'R. Smith'}}, {'name': {'default': 'J. Jones'}}]}
+    goal = {'name': {'default': 'A. Player'}, 'playerId': 10, 'teamAbbrev': 'BOS',
+            'assists': [{'name': {'default': 'R. Smith'}, 'playerId': 11},
+                        {'playerId': 12}, {'name': {'default': 'J. Jones'}}]}
     data = {**game(), 'goals': [goal, {**goal, 'assists': []},
                                 {**goal, 'periodDescriptor': {'periodType': 'SO'}},
                                 {**goal, 'teamAbbrev': 'CAR'}, None]}
     assert scoring_summary(data) == [
-        {'team': 'BOS', 'scorer': 'A. Player', 'assists': ['R. Smith', 'J. Jones']},
-        {'team': 'BOS', 'scorer': 'A. Player', 'assists': []}]
+        {'team': 'BOS', 'scorer': 'A. Player', 'scorer_id': 10,
+         'assists': ['R. Smith', 'J. Jones'], 'assist_ids': [11, None]},
+        {'team': 'BOS', 'scorer': 'A. Player', 'scorer_id': 10, 'assists': [], 'assist_ids': []}]
     assert scoring_summary(game()) is None
     assert scoring_summary({**game(), 'goals': [{**goal, 'assists': None}]})[0]['assists'] is None
 
@@ -29,7 +31,7 @@ def test_lightweight_scores_only_read_nhl_and_stop_after_official(monkeypatch):
     monkeypatch.setattr('backend.service.today_et', lambda: '2026-12-19')
 
     class Fake:
-        games = [game('CRIT')]
+        games = [{**game('CRIT'), 'goals': [{'teamAbbrev': 'BOS', 'period': n} for n in (1, 2)]}]
         stale = False
 
         async def nhl(self, path, ttl):
@@ -44,6 +46,7 @@ def test_lightweight_scores_only_read_nhl_and_stop_after_official(monkeypatch):
         info = current['games'][0]
         assert info['period'] == 2 and info['clock']['timeRemaining'] == '04:17'
         assert info['away']['score'] == 2 and info['home']['score'] == 0
+        assert info['first_period_result'] == {'away': 1, 'home': 0}
         for state in ('PRE', 'FUT', 'FINAL'):
             p.games = [game(state)]
             assert (await service.scores('2026-12-19'))['score_refresh_seconds'] == 60

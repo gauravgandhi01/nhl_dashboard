@@ -1,5 +1,7 @@
+import { Link } from "react-router-dom";
 import { formatTimestamp } from "./dates";
 import React, { useEffect, useState } from "react";
+import { sportsbookCode } from "./Moneylines";
 import type { Source } from "./types";
 
 type CupTeam = {
@@ -21,6 +23,8 @@ type CupTeam = {
   odds: string | null;
   odds_price: number | null;
   odds_updated_at: string | null;
+  odds_bookmaker?: string | null;
+  odds_book?: string | null;
 };
 
 type CupData = {
@@ -99,8 +103,9 @@ const columns: Column[] = [
     label: "Stanley Cup",
     numeric: true,
     value: (team) => (
-      <span title={team.odds_updated_at ? `Updated ${stamp(team.odds_updated_at)}` : undefined}>
+      <span title={[team.odds_book, team.odds_updated_at && `Updated ${stamp(team.odds_updated_at)}`].filter(Boolean).join(" · ") || undefined}>
         {team.odds || "--"}
+        {team.odds && team.odds_book && <small className="muted"> {sportsbookCode(team.odds_bookmaker ?? undefined, team.odds_book)}</small>}
       </span>
     ),
     sortValue: (team) => team.odds_price,
@@ -176,14 +181,14 @@ export function StanleyCup() {
     <>
       <section className="section-head cup-head">
         <div>
-          <h2>Teams</h2>
+          <h2>Teams <Link className="text-button" to="/stanley-cup?view=market">Teams vs. market ↗</Link></h2>
         </div>
       </section>
       {(error || data?.error) && (
         <p className="confirmation warning">{error || data?.error}</p>
       )}
       <div className="cup-meta">
-        <span>{data?.bookmaker || "FanDuel"}</span>
+        {data?.bookmaker && <span>{data.bookmaker}</span>}
         <span>Updated {stamp(data?.odds_fetched_at || null)}</span>
         {data?.odds_status === "stale" && <span>Cached odds</span>}
       </div>

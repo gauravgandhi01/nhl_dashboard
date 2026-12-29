@@ -208,6 +208,20 @@ class Store:
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
         ).fetchone() is not None
 
+    def load_shot_attempts(self, season: int, games_by_player: dict[str, list[str]]):
+        """Look up only the requested player/game pairs in the shared skater cache."""
+        if not games_by_player or not self._table('moneypuck_rows'):
+            return {}
+        # Keep the small appearance list first so SQLite uses the full primary key.
+        rows = self.db.execute("""
+            SELECT m.entity, m.game_id, json_extract(m.body, '$.I_F_shotAttempts')
+            FROM json_each(?) AS players CROSS JOIN json_each(players.value) AS games
+            CROSS JOIN moneypuck_rows AS m
+            WHERE m.kind='skaters' AND m.season=? AND m.entity=players.key
+              AND m.game_id=games.value AND m.situation='all'
+        """, (json.dumps(games_by_player), season))
+        return {(pid, gid): attempts for pid, gid, attempts in rows}
+
     def load_moneypuck(self, kind: str, season: int, entities: list | None = None) -> tuple[list[dict], float | None]:
         if not self._table('moneypuck_rows'):
             return [], None

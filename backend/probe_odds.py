@@ -15,7 +15,7 @@ from .providers import Providers
 from .moneyline import Moneylines, moneyline_prices
 from .first_period_odds import event_game
 from .odds_client import odds_client
-from .odds_config import market_params, odds_scope
+from .odds_config import SKIPPED_PROP_ALTERNATES, market_params, odds_scope
 
 
 async def probe():
@@ -39,6 +39,7 @@ async def probe():
         print(f"Upcoming NHL events: {len(events)}", flush=True)
         if events:
             lines = await request('/odds', market_params({'markets': 'h2h', 'oddsFormat': 'american'}))
+            fetched = time.time()
             report['moneylines'] = lines
             print('Moneyline events returned:', len(lines), flush=True)
             providers = Providers(store)
@@ -58,9 +59,7 @@ async def probe():
                 prices = {gid: moneyline_prices(*items[0]) for gid, items in matched.items() if len(items) == 1}
                 prices = {gid: p for gid, p in prices.items() if p}
                 body = {'prices': prices, 'eligible_games': len(games), 'usage': dict(client.usage)}
-                now = time.time()
-                store.db.execute('INSERT OR REPLACE INTO moneyline_odds VALUES(?,?,?,?,NULL)', (date, json.dumps(body), now, now))
-                store.db.commit()
+                moneylines.save_snapshot(date, body, fetched, fetched)
                 report['cached_dates'].append({'date': date, 'matched_games': len(prices)})
             preferred = ['player_shots_on_goal', 'player_points', 'player_assists', 'player_goal_scorer_anytime']
             for event in events[:3]:
@@ -72,10 +71,10 @@ async def probe():
                 keys = sorted({m['key'] for b in catalog.get('bookmakers', []) for m in b.get('markets', [])})
                 print(event['away_team'], '@', event['home_team'], ':', ', '.join(keys) or 'no listed markets', flush=True)
                 props = [k for k in preferred if k in keys]
-                alternates = ['player_shots_on_goal_alternate', 'player_points_alternate', 'player_assists_alternate']
+                alternates = ['player_shots_on_goal_alternate', 'player_points_alternate']
                 props += [k for k in alternates if k in keys and k not in props][:4 - len(props)]
                 if not props:
-                    props = [k for k in keys if k.startswith('player_')][:4]
+                    props = [k for k in keys if k.startswith('player_') and k not in SKIPPED_PROP_ALTERNATES][:4]
                 if props and report['prop_sample'] is None:
                     report['prop_sample'] = await request(f'/events/{eid}/odds', market_params(
                         {'markets': ','.join(props), 'oddsFormat': 'american'}))

@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import logging
 import os
+import sqlite3
 from pathlib import Path
 from typing import Literal
 
@@ -13,6 +14,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .cache import Store
+from .closing_lines import snapshot as closing_lines_snapshot
+from .stats import season_for_date
+from .puckapi import PuckMarkets, market_report, api_key as puck_key
+from .openers import load_openers
 from .providers import Providers
 from .service import Dashboard, today_et
 from .players import LeaguePlayers, players_dashboard
@@ -96,6 +101,20 @@ async def lifespan(app):
     app.state.player_props = PlayerProps(providers)
     app.state.stanley_cup = StanleyCup(providers)
     compact(store, vacuum=True)
+    app.state.research = None
+    if not os.environ.get('RENDER') and store.path == ROOT / 'data' / 'dashboard.sqlite3':
+        from .period_local import LocalResearch, DEFAULT
+        if DEFAULT.exists():
+            try:
+                research = LocalResearch()
+            except (sqlite3.Error, OSError):
+                logger.exception('Could not open local first-period research database. Using V1.')
+            else:
+                from .moneypuck_raw import file_for
+                providers.raw_moneypuck = file_for
+                app.state.research = app.state.first_period.research = app.state.first_period_odds.research = research
+                research.task = asyncio.create_task(research.maintain(app.state.first_period))
+    app.state.puck = PuckMarkets(store)
     app.state.automatic_odds_refresh = None
     if automatic_odds_refresh_enabled():
         app.state.automatic_odds_refresh = asyncio.create_task(automatic_odds_refresh(app))
@@ -108,6 +127,8 @@ async def lifespan(app):
                 await app.state.automatic_odds_refresh
             except asyncio.CancelledError:
                 pass
+        if app.state.research:
+            await app.state.research.close()
         await app.state.first_period.close()
         await app.state.streaks.close()
         await app.state.league_players.close()
@@ -145,6 +166,49 @@ async def players(date: Date | None = None, scope: Literal['league', 'tonight'] 
 @app.get('/api/goalies')
 async def goalies(date: Date | None = None):
     return await goalies_dashboard(app.state.dashboard.p, date.isoformat() if date else today_et())
+
+
+@app.post('/api/starting-goalies/refresh')
+async def refresh_starting_goalies(date: Date):
+    feed = await app.state.dashboard.p.goalies(date.isoformat(), force=True)
+    return {**feed.meta(), 'date': date, 'mode': os.environ.get('NHL_DFO_LINEUP_MODE', 'direct')}
+
+
+@app.get('/api/closing-lines')
+async def closing_lines(season: int | None = None):
+    return closing_lines_snapshot(app.state.dashboard.p.store.db, season or season_for_date(today_et()))
+
+
+@app.get('/api/odds/moneyline/history/{game_id}')
+async def moneyline_history(game_id: int):
+    books = app.state.moneylines.history(game_id)
+    if books and 'opener' not in books[0] and manual_odds_refresh_enabled() and puck_key():
+        for book in books:
+            book['can_load_opener'] = any(o['away'] is not None for o in book['observations'])
+    return books
+
+
+@app.post('/api/odds/moneyline/openers/{game_id}')
+async def moneyline_openers(game_id: int):
+    require_manual_odds_refresh()
+    await load_openers(app.state.puck, game_id)
+    return app.state.moneylines.history(game_id)
+
+
+@app.get('/api/first-period/market-study')
+async def market_study():
+    return market_report(app.state.puck.db, season_for_date(today_et()))
+
+
+@app.get('/api/deployment/{team}')
+async def deployment(team: str, date: Date):
+    return await app.state.puck.deployment(team, date.isoformat(), today_et(), manual_odds_refresh_enabled())
+
+
+@app.post('/api/deployment/{team}')
+async def load_deployment(team: str, date: Date):
+    require_manual_odds_refresh()
+    return await app.state.puck.deployment(team, date.isoformat(), today_et(), True, load=True)
 
 
 @app.get('/api/odds/moneyline')
@@ -198,6 +262,12 @@ async def first_period_matchup(game_id: int, window: Literal['season', 'last5', 
     if not 2000000000 <= game_id <= 2100999999:
         raise HTTPException(404, 'Game not found')
     return await app.state.first_period.view(today_et(), window, game_id)
+
+
+@app.get('/api/first-period/odds/history/{game_id}')
+async def first_period_history(game_id: int):
+    research = app.state.research
+    return research.history(game_id) if research else {'game_id': game_id, 'pairs': [], 'actual': None}
 
 
 @app.get('/api/first-period/odds')

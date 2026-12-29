@@ -94,10 +94,11 @@ def test_explicit_fetch_cache_rosters_identity_and_provider_failures(tmp_path, m
             assert request.url.params['markets'].split(',') == list(MARKETS)
             payload = {**e, 'home_team': 'Boston Bruins'} if mode == 'mismatch' else e
             if mode == 'empty': payload = {**e, 'bookmakers': []}
-            return httpx.Response(200, json=payload, headers={'x-requests-remaining': '10000', 'x-requests-used': '9'})
+            return httpx.Response(200, json=payload, headers={'x-requests-remaining': '10000', 'x-requests-used': '7'})
         await store.client.aclose(); store.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
         service = PlayerProps(p)
         initial = await service.view('2026-09-29')
+        assert initial['max_credits_per_game'] == 7
         a, b = await asyncio.gather(service.view('2026-09-29', refresh=True), service.view('2026-09-29', refresh=True))
         if mode == 'success':
             assert set(a['games']['2026020001']['players']) == {'13'}
@@ -108,8 +109,8 @@ def test_explicit_fetch_cache_rosters_identity_and_provider_failures(tmp_path, m
             original = service.cached(game)
             assert original['players']['13']['markets']['points'][0]['quotes'][0]['price'] == -135
             saved = history(store.db, game['id'], VERSION)
-            assert len(saved) == 1
-            assert ['fanduel', 'over', -120] in [q[:3] for q in saved[0]['prices']['13']['points'][0][2]]
+            assert saved == []
+            assert store.db.execute('SELECT count(*) FROM player_prop_history').fetchone()[0] == 0
             # A later empty market cannot erase the last available pregame prices.
             e['bookmakers'] = []
             await service.refresh_game(game, [e])
@@ -144,17 +145,28 @@ def test_explicit_fetch_cache_rosters_identity_and_provider_failures(tmp_path, m
     asyncio.run(run())
 
 
+def test_props_only_request_alternates_for_shots_and_points():
+    assert set(MARKETS) == {
+        'player_assists', 'player_goals', 'player_goal_scorer_anytime',
+        'player_shots_on_goal', 'player_shots_on_goal_alternate',
+        'player_points', 'player_points_alternate',
+    }
+
+
 def test_retired_first_scorer_is_neither_requested_nor_exposed_from_old_cache(tmp_path):
-    assert 'player_goal_scorer_first' not in MARKETS and len(MARKETS) == 9
     async def run():
         store = Store(tmp_path / 'props.sqlite3')
         from types import SimpleNamespace
         service = PlayerProps(SimpleNamespace(store=store))
-        body = {'players': {'13': {'markets': {'first_goal': [{'quotes': []}], 'points': []}}}}
+        kept = {'bookmaker': 'fanduel', 'price': -110}
+        removed = {'bookmaker': 'ballybet', 'price': 125}
+        body = {'players': {'13': {'markets': {'first_goal': [{'quotes': []}],
+                                               'points': [{'quotes': [kept, removed]}],
+                                               'shots': [{'quotes': [removed]}]}}}}
         store.db.execute('INSERT INTO player_prop_odds VALUES(?,?,?,?,?,NULL)',
                          (2026020001, VERSION, json.dumps(body), 1, 1))
         store.db.commit()
         result = service.cached({'id': 2026020001})
-        assert result['players']['13']['markets'] == {'points': []}
+        assert result['players']['13']['markets'] == {'points': [{'quotes': [kept]}]}
         await store.close()
     asyncio.run(run())

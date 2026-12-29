@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from backend.cache import Feed, Store
-from backend.first_period import FirstPeriod
+from backend.first_period import FirstPeriod, first_period_result
 from backend.first_period_stats import team_games, extract_goalies, windows, goalie_ranks
 
 
@@ -46,6 +46,55 @@ def test_team_pair_validation_and_cutoff():
                 [{**pair()[0], 'period1GoalsFor': 9}, pair()[1]],
                 [{**pair()[0], 'losses': 0}, pair()[1]]]:
         assert team_games(bad, '2026-01-01')[0] == []
+
+
+def test_first_period_result_uses_only_completed_first_period_goals():
+    raw = {
+        'gameState': 'FINAL',
+        'awayTeam': {'id': 16, 'abbrev': 'CHI', 'score': 2},
+        'homeTeam': {'id': 13, 'abbrev': 'FLA', 'score': 1},
+        'gameOutcome': {'lastPeriodType': 'SO'},
+        'goals': [
+            {'teamAbbrev': {'default': 'FLA'}, 'period': 1},
+            {'teamAbbrev': 'CHI', 'period': 2},
+            {'teamAbbrev': 'CHI', 'periodDescriptor': {'number': 5, 'periodType': 'SO'}},
+        ],
+    }
+    assert first_period_result(raw) == {'away': 0, 'home': 1}
+    landing = {k: v for k, v in raw.items() if k != 'goals'}
+    landing['summary'] = {'scoring': [
+        {'periodDescriptor': {'number': number}, 'goals': [goal]}
+        for number, goal in enumerate(raw['goals'][:2], 1)
+    ]}
+    assert first_period_result(landing) == {'away': 0, 'home': 1}
+    assert first_period_result({**raw, 'gameState': 'LIVE'}, game()) is None
+    assert first_period_result({**raw, 'goals': []}) is None
+    assert first_period_result({**raw, 'goals': [None]}) is None
+    assert first_period_result({**raw, 'goals': []}, game()) == {'away': 1, 'home': 2}
+    raw['goals'][0]['period'] = 2
+    assert first_period_result(raw) == {'away': 0, 'home': 0}
+
+
+def test_first_period_result_is_available_from_the_first_intermission():
+    raw = {
+        'gameState': 'LIVE',
+        'awayTeam': {'id': 16, 'abbrev': 'CHI', 'score': 1},
+        'homeTeam': {'id': 13, 'abbrev': 'FLA', 'score': 0},
+        'periodDescriptor': {'number': 1},
+        'clock': {'timeRemaining': '00:00', 'inIntermission': False},
+    }
+    assert first_period_result(raw) is None
+    raw['clock']['inIntermission'] = True
+    assert first_period_result(raw) == {'away': 1, 'home': 0}
+    raw['gameState'] = 'CRIT'
+    raw['periodDescriptor']['number'] = 2
+    raw['homeTeam']['score'] = 1
+    assert first_period_result(raw) is None
+    raw['goals'] = [{'teamAbbrev': 'CHI', 'period': 1}, {'teamAbbrev': 'FLA', 'period': 2}]
+    assert first_period_result(raw) == {'away': 1, 'home': 0}
+    assert first_period_result({**raw, 'gameScheduleState': 'PPD'}) is None
+    assert first_period_result({**raw, 'goals': None, 'awayTeam': {**raw['awayTeam'], 'score': 0},
+                                'homeTeam': {**raw['homeTeam'], 'score': 0}}) == {'away': 0, 'home': 0}
 
 
 def test_team_windows_small_samples_and_counts():

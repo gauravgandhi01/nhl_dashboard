@@ -17,6 +17,7 @@ from .odds_config import (
     BOOKMAKER_REGIONS,
     OBSERVED_BOOKMAKERS,
     REGIONS,
+    SKIPPED_PROP_ALTERNATES,
     configured_bookmakers,
     market_params,
     odds_scope,
@@ -27,10 +28,10 @@ PRIORITY = [
     'player_shots_on_goal', 'player_points', 'player_assists', 'player_goals',
     'player_blocked_shots', 'player_power_play_points', 'player_total_saves',
     'player_goal_scorer_first', 'player_goal_scorer_last',
-    'player_goal_scorer_anytime_p1', 'player_goals_alternate',
+    'player_goal_scorer_anytime_p1',
 ]
 PREVIOUSLY_PRICED = {'player_goal_scorer_anytime', 'player_shots_on_goal_alternate',
-                    'player_points_alternate', 'player_assists_alternate'}
+                    'player_points_alternate'}
 
 
 def prop_keys(catalog, bookmakers=None):
@@ -41,7 +42,7 @@ def prop_keys(catalog, bookmakers=None):
 
 
 def choose_markets(catalog, bookmakers=None, limit=8):
-    keys = prop_keys(catalog, bookmakers) - PREVIOUSLY_PRICED
+    keys = prop_keys(catalog, bookmakers) - PREVIOUSLY_PRICED - SKIPPED_PROP_ALTERNATES
     return ([k for k in PRIORITY if k in keys] + sorted(keys - set(PRIORITY)))[:8]
 
 
