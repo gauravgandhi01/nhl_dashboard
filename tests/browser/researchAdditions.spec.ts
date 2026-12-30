@@ -333,10 +333,11 @@ test("slate keeps best sportsbook prices separate from sharp-book movement", asy
       date, manual_refresh_enabled:true, status:refreshed?"available":"not_loaded",
       prices:refreshed?{1:[{
         name:"Best available",bookmaker:"best",away:155,home:-145,
-        away_bookmaker:"novig",away_name:"Novig",home_bookmaker:"fanduel",home_name:"FanDuel"
+        away_bookmaker:"novig",away_name:"Novig",home_bookmaker:"fanduel",home_name:"FanDuel",
+        away_bet_limit:1234.5,away_updated_at:"2026-12-30T20:00:00Z"
       }]}:{},
       pinnacle_openers:refreshed?{1:{source:"first",away:130,home:-150}}:{},
-      totals:refreshed?{1:{total:6,over:110,under:-115,over_name:"Novig",under_name:"FanDuel"}}:{}
+      totals:refreshed?{1:{total:6,over:110,under:-115,over_name:"Novig",over_bet_limit:25,under_name:"FanDuel"}}:{}
     }});
   });
   await page.route("**/api/odds/moneyline/history/1",route=>{
@@ -361,6 +362,17 @@ test("slate keeps best sportsbook prices separate from sharp-book movement", asy
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", {name:"Refresh moneylines + totals"}).click();
   await expect(card.locator(".team-moneyline")).toHaveText(["+155NV","-145FD"]);
+  const tip = page.locator(".novig-tooltip");
+  await card.locator(".team-moneyline").first().hover();
+  await expect(tip).toContainText("$1,234.50 available at this price");
+  await expect(tip).toContainText("+155");
+  await expect(tip).toContainText("3:00 PM ET");
+  await card.locator(".team-moneyline").last().hover();
+  await expect(tip).toHaveCount(0);
+  await card.locator(".total-price").last().hover();
+  await expect(tip).toContainText("$25.00");
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
   await expect(card.getByLabel("Game total 6", {exact:true})).toBeVisible();
   await expect(openers.locator("span")).toHaveText(["+130", "open", "-150"]);
   await expect(openers).toHaveAttribute("title", /First saved Pinnacle/);

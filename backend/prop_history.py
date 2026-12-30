@@ -37,8 +37,8 @@ def meets_minimum(price, effective, minimum):
     return minimum is None or (price >= minimum and round(effective or price, 6) >= minimum)
 
 
-def price_frame(players, fetched, allowed=None, *, minimum=None):
-    """Drop names, metadata and changing timestamps. Keep book, line and source market."""
+def price_frame(players, fetched, allowed=None, *, minimum=None, include_liquidity=False):
+    """Keep liquidity on the current board only so size changes never create price moves."""
     result = {}
     for pid, player in players.items():
         markets = {}
@@ -49,7 +49,9 @@ def price_frame(players, fetched, allowed=None, *, minimum=None):
             for line in lines:
                 quotes = sorted([q['bookmaker'], q['side'], q['price'],
                                  round(q.get('effective_price') or q['price'], 6),
-                                 stale_at_capture(q, fetched)] for q in line['quotes']
+                                 stale_at_capture(q, fetched)] +
+                                ([q['bet_limit'], q.get('updated_at')] if include_liquidity and 'bet_limit' in q else [])
+                                for q in line['quotes']
                                 if q['bookmaker'] not in REMOVED_BOOKMAKERS
                                 and (allowed is None or q['bookmaker'] in allowed)
                                 and meets_minimum(q['price'], q.get('effective_price'), minimum))

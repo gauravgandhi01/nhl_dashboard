@@ -1,3 +1,4 @@
+import { PriceTag } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { formatTimestamp } from "./dates";
 import { useEffect, useRef, useState } from "react";
@@ -9,6 +10,7 @@ export type Quote = {
   side: string;
   price: number;
   effective_price?: number | null;
+  bet_limit?: number;
   bookmaker: string;
   book: string;
   market?: string;
@@ -253,7 +255,7 @@ function Price({
   if (!quote) return <span className="prop-missing">{prefix} --</span>;
   const title = `${quote.book}: ${quote.side} ${american(quote.price)}${quote.source_side ? `; source: goals ${quote.source_side} ${quote.source_point}` : ""}${quote.market?.endsWith("_alternate") ? "; alternate market" : ""}; updated ${stamp(quote.updated_at)}`;
   return (
-    <span
+    <PriceTag quote={quote}
       className="prop-quote"
       title={title}
       tabIndex={0}
@@ -262,7 +264,7 @@ function Price({
       {prefix && <span>{prefix} </span>}
       <b className={oddsTone(quote.price)}>{american(quote.price)}</b>
       {showBook && <small><Sportsbook compact id={quote.bookmaker} name={quote.book} /></small>}
-    </span>
+    </PriceTag>
   );
 }
 

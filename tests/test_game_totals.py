@@ -28,6 +28,23 @@ def test_balanced_line_and_best_prices_keep_exact_threshold_and_provenance():
     assert result['paired_books'] == 2
 
 
+def test_novig_limits_stay_on_exact_line_for_game_and_first_period():
+    from backend.first_period_odds import market_price
+
+    for market, read in [('totals', total_price), ('totals_p1', market_price)]:
+        novig = book('novig', 1.5, -105, -115)
+        other = book('fanduel', 1.5, -115, -105)
+        for b in (novig, other):
+            b['markets'][0]['key'] = market
+        outcomes = novig['markets'][0]['outcomes']
+        outcomes[0]['bet_limit'] = 0
+        outcomes[1]['bet_limit'] = 25
+        outcomes.extend([dict(o, point=2.5, bet_limit=100) for o in outcomes])
+        result = read({'bookmakers': [novig, other]})
+        assert result['total'] == 1.5 and result['over_bet_limit'] == 0
+        assert result['under_bookmaker'] == 'fanduel' and 'under_bet_limit' not in result
+
+
 def test_consensus_is_median_of_same_book_pairs_not_cross_book_best_prices():
     event = {'bookmakers': [book('fanduel', 5.5, -110, -110),
                            book('draftkings', 5.5, -200, 160), book('pinnacle', 5.5, -180, 150),

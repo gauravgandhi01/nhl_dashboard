@@ -1,3 +1,4 @@
+import { PriceTag, sideQuote, type Limits } from "./PriceTag";
 import { CardHeader, useFlagSettings } from "./CardFlags";
 import { matchupFlags, type FlagSide, type FlagSettings } from "./matchupFlags";
 import { BookHistory, visibleFirstPeriodBook, type Market } from "./PeriodResearch";
@@ -87,7 +88,7 @@ type Data = {
   error: string | null;
   stats_error: string | null;
 };
-type Price = Market & {
+type Price = Market & Limits<"over" | "under"> & {
   updated_at?: string | null;
   over_name?: string;
   under_name?: string;
@@ -310,10 +311,10 @@ function PriceLine({ price }: { price?: Price }) {
           ? ` Estimated odds after fees ${money(Math.round(effective))}.` : "";
         const label = `${side === "over" ? "Over" : "Under"} ${price.total} ${money(price[side])} at ${name}`;
         return (
-          <span key={side} aria-label={label} title={`${label}.${fees}`}>
+          <PriceTag key={side} quote={sideQuote(price, side)} aria-label={label} title={`${label}.${fees}`}>
             {side === "over" ? "O" : "U"} {money(price[side])}
             {split && <small> <Sportsbook compact id={id} name={name} /></small>}
-          </span>
+          </PriceTag>
         );
       })}
     </div>

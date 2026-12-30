@@ -55,6 +55,21 @@ function modelFixture() {
   return data;
 }
 
+test("Novig first-period sides show individual amounts on keyboard focus", async ({ page }) => {
+  const data = modelFixture();
+  const price = { bookmaker: "novig", name: "Novig", total: 1.5, over: -130, under: 110,
+    over_bet_limit: 98, under_bet_limit: 42 };
+  await page.route("**/api/**", route =>
+    route.fulfill({json: route.request().url().includes("/odds?")
+      ? {prices: {123: price}, status: "available"} : data}));
+  await page.goto("/first-period?date=" + data.date);
+  const sides = page.locator(".fp-price [data-novig]");
+  await sides.first().focus();
+  await expect(page.getByRole("tooltip")).toContainText("$98.00");
+  await sides.last().focus();
+  await expect(page.getByRole("tooltip")).toContainText("$42.00");
+});
+
 test("cards require two confirmed or likely goalies for projections but always retain odds", async ({ page }) => {
   const data = modelFixture();
   const cases = [

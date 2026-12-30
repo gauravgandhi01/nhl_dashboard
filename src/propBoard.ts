@@ -5,7 +5,8 @@ export const minimumOdds = -1500;
 export const markets = { shots: "Shots on goal", points: "Points", scorer: "Goals", assists: "Assists" };
 export type Market = keyof typeof markets;
 export type Side = "over" | "under";
-type Price = [book: string, side: string, price: number, effective: number, stale: boolean];
+type Price = [book: string, side: string, price: number, effective: number, stale: boolean,
+  betLimit?: number, updatedAt?: string | null];
 type Lines = Record<string, [market: string, point: number | null, quotes: Price[]][]>;
 type Frame = { at: number; prices: Record<string, Lines> };
 export type BoardGame = {
@@ -66,7 +67,7 @@ function linesAt(frame: Frame, player: Skater, market: Market, books: BoardData[
         quotes: prices
           .filter(([key, , price, effective]) =>
             (!book || key === book) && price >= minimumOdds && (effective ?? price) >= minimumOdds)
-          .map(([bookmaker, side, price, effective_price, stale_at_capture]) => ({
+          .map(([bookmaker, side, price, effective_price, stale_at_capture, bet_limit, updated_at]) => ({
             bookmaker,
             book: books[bookmaker] || bookmaker,
             side,
@@ -74,7 +75,8 @@ function linesAt(frame: Frame, player: Skater, market: Market, books: BoardData[
             effective_price,
             stale_at_capture,
             market,
-            updated_at: null,
+            bet_limit,
+            updated_at: updated_at ?? null,
           })),
       }))
       .filter((l) => l.quotes.length);

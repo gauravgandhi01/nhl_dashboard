@@ -21,6 +21,18 @@ class OddsError(ValueError):
     """A fixed, credential-free diagnosis safe to surface in logs and responses."""
 
 
+def novig_limit(book, outcome):
+    """USD available on this exact outcome. Missing liquidity is distinct from zero."""
+    value = outcome.get('bet_limit')
+    if book != 'novig' or value is None or isinstance(value, bool):
+        return None
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
+
+
 def _clean_key(value):
     return value.strip() if isinstance(value, str) and value.strip() else None
 

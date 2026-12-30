@@ -36,7 +36,7 @@ async def board(service, date, *, update_logs=False, game_id=None):
     for game in data['games'].values():
         roster = game.pop('players')
         at = timestamp(game['retrieved_at'])
-        current = price_frame(roster, at, minimum=MINIMUM_ODDS)
+        current = price_frame(roster, at, minimum=MINIMUM_ODDS, include_liquidity=True)
         game['ids'] = list(current)
         game['matched_players'] = len(current)
         game['frames'] = []

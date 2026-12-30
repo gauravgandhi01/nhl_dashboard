@@ -85,6 +85,38 @@ function fixture(): BoardData {
   } as BoardData;
 }
 
+test("Novig liquidity follows the displayed prop side without another odds request", async ({page}) => {
+  const data = fixture();
+  const [main, alt] = data.games["123"].frames.at(-1)!.prices["18"].shots;
+  main[2][0][5] = 74.25;
+  main[2][0][6] = "2026-12-30T20:05:00Z";
+  main[2][1][5] = 0;
+  let requests = 0;
+  await page.route("**/api/**", route => {
+    requests++;
+    return route.fulfill({json:data});
+  });
+  await page.goto("/props?date=" + date);
+  await page.getByLabel("Line", {exact:true}).selectOption("all");
+  const tip = page.getByRole("tooltip");
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({width, height:900});
+    const mainRow = page.locator(".pb-row").filter({hasText:"-120"});
+    const prices = mainRow.locator(".pb-price [data-novig]");
+    await prices.first().hover();
+    await expect(tip).toContainText("$74.25");
+    await expect(tip).toContainText("3:05 PM ET");
+    const box = (await tip.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await prices.last().hover();
+    await expect(tip).toContainText("$0.00");
+    await page.locator(".pb-row").filter({hasText:String(alt[1])}).locator("[data-novig]").first().hover();
+    await expect(tip).toContainText("Liquidity unavailable");
+  }
+  expect(requests).toBe(1);
+});
+
 test("movement stays on the same side, line and selected book", () => {
   const data = fixture();
   const [shots, alt] = buildRows(data, "shots", "over", "");

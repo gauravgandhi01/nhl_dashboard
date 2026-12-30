@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from . import prop_history
 from .first_period_odds import event_game, SOURCE
-from .odds_client import OddsError, odds_client, odds_configured
+from .odds_client import OddsError, novig_limit, odds_client, odds_configured
 from .odds_config import REMOVED_BOOKMAKERS
 from .odds_fees import effective_american
 from .player_identity import resolve_player
@@ -85,7 +85,9 @@ def normalize_props(event, roster, aliases=None):
                 if line is None:
                     line = {'id': line_id, 'market': key, 'point': point, 'alternate': alternate, 'quotes': []}
                     lines.append(line)
+                limit = novig_limit(book['key'], outcome)
                 line['quotes'].append({'side': side, 'price': int(price), 'effective_price': effective_american(book['key'], price),
+                    **({'bet_limit': limit} if limit is not None else {}),
                     'bookmaker': book['key'], 'market': key,
                     'book': book.get('title') or book['key'], 'updated_at': market.get('last_update') or book.get('last_update')})
     return {'players': players, 'unmatched_names': sorted(unresolved), 'matched_players': len(players)}
@@ -162,7 +164,8 @@ class PlayerProps:
             if not eligible(game):
                 raise PropUnavailable('Game already started; pregame prices not requested')
             body = await self.client.request(f'/events/{eid}/odds', {
-                'bookmakers': ','.join(BOOKS), 'markets': ','.join(MARKETS), 'oddsFormat': 'american'})
+                'bookmakers': ','.join(BOOKS), 'markets': ','.join(MARKETS), 'oddsFormat': 'american',
+                'includeBetLimits': 'true'})
             if body.get('id') != eid or (event_game(body, [game]) or {}).get('id') != game['id']:
                 raise PropUnavailable('Odds response does not match the requested NHL matchup')
             result = {**normalize_props(body, roster), 'event_id': eid, 'roster_sources': sources,

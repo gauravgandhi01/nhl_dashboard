@@ -147,7 +147,7 @@ class FirstPeriodOdds:
                         if not isinstance(eid, str) or not eid.isalnum():
                             continue
                         body = await request(f'/events/{eid}/odds', market_params(
-                            {'markets': 'totals_p1', 'oddsFormat': 'american'}))
+                            {'markets': 'totals_p1', 'oddsFormat': 'american', 'includeBetLimits': 'true'}))
                         if not isinstance(body, dict) or body.get('id') != eid or event_game(body, games) is None or event_game(body, games)['id'] != gid:
                             continue
                         received = time.time()

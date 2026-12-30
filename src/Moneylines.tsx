@@ -1,3 +1,4 @@
+import { PriceTag, sideQuote, type Limits } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { formatTimestamp } from "./dates";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -5,7 +6,7 @@ import { RefreshButton } from "./RefreshButton";
 import { fair } from "./marketScenarios";
 import type { Game } from "./types";
 
-type Price = {
+type Price = Limits<"away" | "home"> & {
   bookmaker: string;
   name: string;
   away?: number;
@@ -20,7 +21,7 @@ type Price = {
 };
 type Markets = {
   prices: Record<string, Price[]>;
-  totals?: Record<string, {
+  totals?: Record<string, Limits<"over" | "under"> & {
     total: number; over?: number; under?: number;
     over_bookmaker?: string; over_name?: string; over_updated_at?: string | null; over_effective?: number;
     under_bookmaker?: string; under_name?: string; under_updated_at?: string | null; under_effective?: number;
@@ -172,21 +173,21 @@ export function MoneylineRows({
                 "Lower price identifies the market favorite. Check bookmaker settlement rules.",
               ].filter(Boolean).join(" ")}
             >
-              <strong className={favorite === "away" ? "ml-favorite" : ""}>
+              <PriceTag as="strong" quote={sideQuote(p, "away")} className={favorite === "away" ? "ml-favorite" : ""}>
                 {p.away == null ? "--" : american(p.away)}
                 {p.away != null && <small>
                   <Sportsbook id={p.away_bookmaker} name={p.away_name || p.name} />
                 </small>}
-              </strong>
+              </PriceTag>
               <span>
                 {p.name}
               </span>
-              <strong className={favorite === "home" ? "ml-favorite" : ""}>
+              <PriceTag as="strong" quote={sideQuote(p, "home")} className={favorite === "home" ? "ml-favorite" : ""}>
                 {p.home == null ? "--" : american(p.home)}
                 {p.home != null && <small>
                   <Sportsbook id={p.home_bookmaker} name={p.home_name || p.name} />
                 </small>}
-              </strong>
+              </PriceTag>
             </div>
           );
         })
@@ -223,13 +224,13 @@ export function TeamMoneyline({
   if (value == null) return null;
   const bookKey = (side === "away" ? price.away_bookmaker : price.home_bookmaker) || price.bookmaker;
   return (
-    <span
+    <PriceTag quote={sideQuote(price, side)}
       className={`team-moneyline ${favorite === side ? "ml-favorite" : ""}`}
       title={compact ? `${game[side].abbrev} pregame moneyline` : `${game[side].abbrev} best moneyline at ${book || price.name}`}
     >
       <span>{american(value)}</span>
       {!compact && <small title={book || price.name} aria-label={book || price.name}><Sportsbook compact id={bookKey} name={book || price.name} /></small>}
-    </span>
+    </PriceTag>
   );
 }
 
@@ -303,16 +304,16 @@ export function GameTotal({ game, odds, pregame = false }: {
     if (value == null) return null;
     const label = `${side === "over" ? "Over" : "Under"} ${price.total}: ${american(value)}`;
     if (pregame) return (
-      <span className={`total-price pregame-total-${side}`} aria-label={label} title={label}>
+      <PriceTag quote={sideQuote(price, side)} className={`total-price pregame-total-${side}`} aria-label={label} title={label}>
         <span>{american(value)}</span>
-      </span>
+      </PriceTag>
     );
     const book = price[`${side}_name`] || price[`${side}_bookmaker`] || "Unknown";
     const effective = price[`${side}_effective`];
-    return <span className="total-price" aria-label={`${label} at ${book}`} title={`${side === "over" ? "Over" : "Under"} ${price.total} at ${book}.${effective != null && Math.abs(effective - value) > .5 ? ` Estimated odds after fees: ${american(Math.round(effective))}.` : ""}`}>
+    return <PriceTag quote={sideQuote(price, side)} className="total-price" aria-label={`${label} at ${book}`} title={`${side === "over" ? "Over" : "Under"} ${price.total} at ${book}.${effective != null && Math.abs(effective - value) > .5 ? ` Estimated odds after fees: ${american(Math.round(effective))}.` : ""}`}>
       <span>{partial && (side === "over" ? "O " : "U ")}{american(value)}</span>
       <small title={book}><Sportsbook compact id={price[`${side}_bookmaker`]} name={book} /></small>
-    </span>;
+    </PriceTag>;
   };
   return <span className={`card-total${stale ? " total-stale" : ""}`} aria-label={`Game total ${price.total}`}>
     <span className="total-line" title={pregame ? "Pregame game total" : `Offered game-total line closest to a 50/50 split across paired books after removing margin. Best prices shown at this exact line; books may differ. Integer totals can push.`}><strong>{price.total}</strong></span>

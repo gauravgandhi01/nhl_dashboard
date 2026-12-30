@@ -26,6 +26,23 @@ def fixture():
     return game, event
 
 
+def test_novig_liquidity_follows_the_winning_side_only():
+    game, event = fixture()
+    novig = fixture()[1]['bookmakers'][0]
+    novig.update(key='novig', title='Novig')
+    home, away = novig['markets'][0]['outcomes']
+    home.update(price=-150, bet_limit=792)
+    away.update(price=125, bet_limit='124.50')
+    event['bookmakers'].append(novig)
+    quote = moneyline_prices(event, game)[0]
+    assert (quote['away'], quote['away_bet_limit']) == (125, 124.5)
+    assert quote['home_bookmaker'] == 'fanduel' and 'home_bet_limit' not in quote
+    for value in (None, False, -1, 'invalid', 'inf', 'NaN'):
+        away['bet_limit'] = value
+        quote = moneyline_prices(event, game)[0]
+        assert quote['away'] == 125 and 'away_bet_limit' not in quote
+
+
 def test_paired_moneylines_and_reject_ambiguous_markets():
     game, event = fixture()
     assert moneyline_prices(event, game)[0]['away'] == 120
@@ -80,6 +97,7 @@ def test_cache_and_failure_isolation(tmp_path, monkeypatch, mode):
             calls.append(request)
             assert request.url.params['markets'] == 'h2h,totals'
             assert request.url.params['oddsFormat'] == 'american'
+            assert request.url.params['includeBetLimits'] == 'true'
             if mode == 'bookmaker_filter':
                 assert request.url.params['bookmakers'] == 'fanduel,espnbet'
                 assert 'regions' not in request.url.params

@@ -1,3 +1,4 @@
+import { PriceTag } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -91,7 +92,7 @@ function Price({ quote }: { quote?: Quote }) {
   if (!quote) return <>—</>;
   const effective = Math.round(quote.effective_price ?? quote.price);
   return (
-    <span
+    <PriceTag quote={quote}
       title={
         quote.book +
         " · " +
@@ -102,7 +103,7 @@ function Price({ quote }: { quote?: Quote }) {
     >
       <strong>{american(quote.price)}</strong>
       <small><Sportsbook id={quote.bookmaker} name={quote.book} /></small>
-    </span>
+    </PriceTag>
   );
 }
 function OpponentRank({ row }: { row: BoardRow }) {
@@ -250,7 +251,7 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
             </span>
             <time>{stamp(at)}</time>
             <span><Sportsbook id={quote.bookmaker} name={quote.book} /></span>
-            <b>{american(quote.price)}</b>
+            <PriceTag as="b" quote={quote}>{american(quote.price)}</PriceTag>
           </div>
         ))}
         {row.main && row.firstPoint !== row.point && (
@@ -273,13 +274,13 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
             {(["over", "under"] as const).map((s) => {
               const q = o[s];
               return (
-                <span
+                <PriceTag quote={q}
                   key={s}
                   className={q && row[s]?.bookmaker === o.book ? "positive" : ""}
                   title={q ? "After fees " + american(Math.round(q.effective_price ?? q.price)) : ""}
                 >
                   {q ? american(q.price) : "—"}
-                </span>
+                </PriceTag>
               );
             })}
             <span>{pct(o.pair?.value)}</span>

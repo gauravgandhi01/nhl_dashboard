@@ -46,6 +46,23 @@ def event():
         ]}]}
 
 
+def test_prop_liquidity_uses_exact_threshold_and_is_excluded_from_movement():
+    from backend.prop_history import price_frame
+
+    body = event()
+    book = body['bookmakers'][0]
+    book.update(key='novig', title='Novig')
+    book['markets'][0]['outcomes'][0]['bet_limit'] = 15
+    book['markets'][1]['outcomes'][0]['bet_limit'] = 42.75
+    players = normalize_props(body, [{'id': 13, 'name': 'Sam Reinhart', 'team': 'FLA'}], {})['players']
+    assert players['13']['markets']['points'][1]['quotes'][0]['bet_limit'] == 42.75
+    main, alt = price_frame(players, 0, include_liquidity=True)['13']['points']
+    assert main[2][0][5:] == [15, book['last_update']]
+    assert len(main[2][1]) == 5
+    assert alt[2][0][5:] == [42.75, book['last_update']]
+    assert len(price_frame(players, 0)['13']['points'][0][2][0]) == 5
+
+
 def test_normalization_filters_books_invalid_prices_and_preserves_market_sides():
     body = event()
     body['bookmakers'].append({**body['bookmakers'][0], 'key': 'hardrockbet'})
@@ -90,6 +107,7 @@ def test_explicit_fetch_cache_rosters_identity_and_provider_failures(tmp_path, m
             if request.url.path.endswith('/events'):
                 return httpx.Response(200, json=[e, e] if mode == 'ambiguous' else [e])
             assert request.url.params['bookmakers'].split(',') == list(BOOKS)
+            assert request.url.params['includeBetLimits'] == 'true'
             assert 'regions' not in request.url.params
             assert request.url.params['markets'].split(',') == list(MARKETS)
             payload = {**e, 'home_team': 'Boston Bruins'} if mode == 'mismatch' else e

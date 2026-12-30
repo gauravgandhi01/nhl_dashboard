@@ -64,6 +64,7 @@ def test_odds_opt_in_caching_quota_and_secret_redaction(tmp_path,monkeypatch,mod
             if mode=='failure':return httpx.Response(403)
             if request.url.path.endswith('/events'):
                 return httpx.Response(200,json=[event()],headers={'x-requests-remaining':'0' if mode=='quota' else '100'})
+            assert request.url.params['includeBetLimits'] == 'true'
             if mode=='bookmaker_filter':
                 assert request.url.params['bookmakers']=='fanduel,espnbet'
                 assert 'regions' not in request.url.params

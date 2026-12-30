@@ -1,0 +1,140 @@
+import { useEffect, useId, useState, type HTMLAttributes } from "react";
+import { createPortal } from "react-dom";
+import { formatTimestamp } from "./dates";
+import { Sportsbook } from "./Sportsbook";
+
+type Quote = {
+  bookmaker?: string;
+  book?: string;
+  price: number;
+  bet_limit?: number;
+  updated_at?: string | null;
+};
+
+export type Limits<S extends string> = Partial<
+  Record<`${S}_bet_limit`, number>
+>;
+
+// Read all fields from the same outcome, including when best prices come from different books.
+type Side = "home" | "away" | "over" | "under";
+export function sideQuote(
+  row: Limits<Side> &
+    Partial<Record<Side, number>> &
+    Partial<
+      Record<
+        `${Side}_bookmaker` | `${Side}_name` | `${Side}_updated_at`,
+        string | null
+      >
+    > & { bookmaker?: string; name?: string; updated_at?: string | null },
+  side: Side,
+): Quote | undefined {
+  const price = row[side];
+  if (price == null) return;
+  return {
+    price,
+    bookmaker: row[`${side}_bookmaker`] ?? row[`${side}_name`] ?? row.bookmaker,
+    book: row[`${side}_name`] ?? row.name,
+    bet_limit: row[`${side}_bet_limit`],
+    updated_at:
+      row[`${side}_updated_at`] ??
+      (row.bookmaker !== "best" ? row.updated_at : null),
+  };
+}
+
+type Props = HTMLAttributes<HTMLElement> & {
+  as?: "span" | "strong" | "b";
+  quote?: Quote;
+};
+
+export function PriceTag({ quote, as: Tag = "span", ...props }: Props) {
+  if (quote && (quote.bookmaker || quote.book)?.toLowerCase() === "novig")
+    return <NovigPrice as={Tag} quote={quote} {...props} />;
+  return <Tag {...props} />;
+}
+
+const dollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+});
+
+function NovigPrice({
+  quote,
+  as: Tag = "span",
+  children,
+  title,
+  ...props
+}: Props & { quote: Quote }) {
+  const id = useId();
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const hide = () => setAnchor(null);
+  useEffect(() => {
+    if (!anchor) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hide();
+    };
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [anchor]);
+
+  const value = quote.bet_limit;
+  const amount =
+    value != null && Number.isFinite(value) && value >= 0
+      ? dollars.format(value)
+      : null;
+  const odds = (quote.price > 0 ? "+" : "") + quote.price;
+  const above = anchor && anchor.top > 100;
+  return (
+    <Tag
+      tabIndex={0}
+      aria-label={title}
+      {...props}
+      title=""
+      data-novig=""
+      aria-describedby={anchor ? id : undefined}
+      onMouseEnter={(e) => setAnchor(e.currentTarget.getBoundingClientRect())}
+      onMouseLeave={hide}
+      onFocus={(e) => setAnchor(e.currentTarget.getBoundingClientRect())}
+      onBlur={hide}
+    >
+      {children}
+      {anchor &&
+        createPortal(
+          <div
+            id={id}
+            role="tooltip"
+            className="novig-tooltip"
+            style={{
+              left: `clamp(min(117px, 50vw), ${anchor.left + anchor.width / 2}px, 100vw - 117px)`,
+              ...(above
+                ? { bottom: innerHeight - anchor.top + 8 }
+                : { top: anchor.bottom + 8 }),
+            }}
+          >
+            <div>
+              <Sportsbook name="Novig" /> Novig <b>{odds}</b>
+            </div>
+            {amount ? (
+              <>
+                <strong>{amount}</strong> available at this price
+              </>
+            ) : (
+              "Liquidity unavailable"
+            )}
+            <small>
+              {quote.updated_at
+                ? formatTimestamp(quote.updated_at, "Time unavailable")
+                : "No quote time"}{" "}
+              · Snapshot
+            </small>
+          </div>,
+          document.body,
+        )}
+    </Tag>
+  );
+}

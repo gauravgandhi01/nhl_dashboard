@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from .first_period_odds import event_game, NAMES, SOURCE
 from .odds_fees import effective_american, net_decimal
-from .odds_client import OddsError, odds_client, odds_configured
+from .odds_client import OddsError, novig_limit, odds_client, odds_configured
 from .odds_config import REMOVED_BOOKMAKERS, market_params, odds_scope, movement_bookmakers
 from .stats import normalized_name, number
 from .game_totals import total_price, paired_totals, fair_over
@@ -26,7 +26,7 @@ def paired_moneylines(event, game):
         if len(markets) != 1 or len(markets[0].get('outcomes', [])) != 2:
             continue
         market = markets[0]
-        sides = {}
+        sides, limits = {}, {}
         for outcome in market['outcomes']:
             team = NAMES.get(normalized_name(outcome.get('name', '')))
             price = number(outcome.get('price'))
@@ -35,9 +35,11 @@ def paired_moneylines(event, game):
             for side in ['away', 'home']:
                 if team == game[side + 'Team']['abbrev']:
                     sides[side] = int(price)
+                    if (limit := novig_limit(key, outcome)) is not None:
+                        limits[side + '_bet_limit'] = limit
         if set(sides) == {'away', 'home'}:
             updated = market.get('last_update') or book.get('last_update')
-            yield dict(bookmaker=key, name=title, updated_at=updated, **sides)
+            yield dict(bookmaker=key, name=title, updated_at=updated, **sides, **limits)
 
 
 def movement_quotes(event, pairs, tracked):
@@ -69,11 +71,12 @@ def best_moneylines(pairs):
             if net is not None and (current is None or net > current['net_decimal']):
                 best[side] = {'price': price, 'effective_price': effective_american(key, price),
                               'net_decimal': net, 'bookmaker': key, 'name': pair['name'],
-                              'updated_at': pair['updated_at']}
+                              'updated_at': pair['updated_at'], 'bet_limit': pair.get(side + '_bet_limit')}
     if set(best) != {'away', 'home'}:
         return []
     return [{'bookmaker': 'best', 'name': 'Best available',
              'away': best['away']['price'], 'home': best['home']['price'],
+             **{side + '_bet_limit': q['bet_limit'] for side, q in best.items() if q['bet_limit'] is not None},
              'away_effective': best['away']['effective_price'], 'home_effective': best['home']['effective_price'],
              'away_bookmaker': best['away']['bookmaker'], 'away_name': best['away']['name'],
              'away_updated_at': best['away']['updated_at'],
@@ -228,7 +231,8 @@ class Moneylines:
                     start = datetime.fromisoformat(date).replace(tzinfo=ZoneInfo('America/New_York'))
                     iso = lambda d: d.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
                     events = await self.client.request('/odds', market_params({
-                        'markets': 'h2h,totals', 'oddsFormat': 'american', 'commenceTimeFrom': iso(start),
+                        'markets': 'h2h,totals', 'oddsFormat': 'american', 'includeBetLimits': 'true',
+                        'commenceTimeFrom': iso(start),
                         'commenceTimeTo': iso(start + timedelta(days=1) - timedelta(seconds=1))}))
                     fetched = time.time()
                     usage = dict(self.client.usage)

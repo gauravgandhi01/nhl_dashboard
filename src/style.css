@@ -3000,3 +3000,28 @@ tr:hover td {
 .team-moneyline small:has(.sportsbook[data-logo="pinnacle.webp"]) {
   overflow: visible;
 }
+
+/* Both the odds and the logo share one target. Keep the popover outside scrolling tables. */
+[data-novig] { cursor: help; }
+[data-novig] > * { pointer-events: none; }
+[data-novig]:focus-visible { outline: 1px solid #9ebdce; outline-offset: 2px; }
+.novig-tooltip {
+  position: fixed;
+  z-index: 1200;
+  pointer-events: none;
+  width: min(218px, 100vw - 16px);
+  transform: translateX(-50%);
+  margin-left: 0;
+  padding: 10px 12px;
+  background: #23272b;
+  color: #e4e5e7;
+  border: 1px solid #454c53;
+  border-radius: 7px;
+  box-shadow: 0 6px 18px #0006;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.novig-tooltip > div { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.novig-tooltip b { margin-left: auto; font: 500 13px var(--mono); }
+.novig-tooltip strong { color: var(--green); font-size: 14px; }
+.novig-tooltip small { display: block; margin-top: 3px; color: #aab1ba; font-size: 11px; }

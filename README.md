@@ -466,6 +466,13 @@ SQLite cache only; there is no automatic polling or quota spend. Missing, stale,
 and pregame-snapshot prices are labeled. Market favorites use a separate highlight
 from statistical advantages.
 
+Hover over a Novig price or focus it with the keyboard to see the dollar amount
+available at that price when the quote was recorded. Moneylines, game totals,
+first-period totals and player props request [per-outcome limits](https://the-odds-api.com/releases/deep-links.html#bet-limits)
+with their ordinary refreshes. The tooltip reads the saved quote without a new
+request. Liquidity can change between refreshes. Missing limits and older
+snapshots show “Liquidity unavailable” while a reported zero displays $0.00.
+
 Add keys to the workspace-level `../keys.json` file before launching
 `python3 run.py`. On Render, create a secret file named `keys.json`; it is read
 from `/etc/secrets/keys.json` at runtime:
