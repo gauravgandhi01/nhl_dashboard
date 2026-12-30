@@ -2,9 +2,10 @@ import { PriceTag } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Search, Star } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Crosshair, Search, Star, Table2 } from "lucide-react";
+import { SuggestedProps, type Suggestions } from "./SuggestedProps";
 import { et, formatTimestamp, todayEt } from "./dates";
-import { american, type Quote } from "./PlayerProps";
+import { american, propPrice, type Quote } from "./PlayerProps";
 import { RefreshButton, RefreshMenu } from "./RefreshButton";
 import { TeamLogo } from "./TeamLogo";
 import { gameLogRows } from "./lineCounts";
@@ -96,12 +97,12 @@ function Price({ quote }: { quote?: Quote }) {
       title={
         quote.book +
         " · " +
-        american(quote.price) +
-        (effective !== quote.price ? " · After fees " + american(effective) : "") +
+        american(propPrice(quote)) +
+        (effective !== propPrice(quote) ? " · After fees " + american(effective) : "") +
         (quote.stale_at_capture ? " · Older quote" : "")
       }
     >
-      <strong>{american(quote.price)}</strong>
+      <strong>{american(propPrice(quote))}</strong>
       <small><Sportsbook id={quote.bookmaker} name={quote.book} /></small>
     </PriceTag>
   );
@@ -143,7 +144,7 @@ function Hits({ hit }: { hit: BoardRow["last5"] }) {
   );
 }
 function Trend({ row, compact = false }: { row: BoardRow; compact?: boolean }) {
-  const values = row.observations.map((o) => implied(o.quote.price));
+  const values = row.observations.map((o) => implied(propPrice(o.quote)));
   const low = Math.min(...values),
     span = Math.max(...values) - low;
   const points = values.map((v, i) => [
@@ -169,7 +170,7 @@ function Trend({ row, compact = false }: { row: BoardRow; compact?: boolean }) {
           return (
             <circle key={i} cx={x} cy={y} r={3} fill="currentColor">
               <title>
-                {stamp(at)} · {quote.book} {american(quote.price)} · {pct(values[i])}
+                {stamp(at)} · {quote.book} {american(propPrice(quote))} · {pct(values[i])}
               </title>
             </circle>
           );
@@ -251,7 +252,7 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
             </span>
             <time>{stamp(at)}</time>
             <span><Sportsbook id={quote.bookmaker} name={quote.book} /></span>
-            <PriceTag as="b" quote={quote}>{american(quote.price)}</PriceTag>
+            <PriceTag as="b" quote={quote}>{american(propPrice(quote))}</PriceTag>
           </div>
         ))}
         {row.main && row.firstPoint !== row.point && (
@@ -279,7 +280,7 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
                   className={q && row[s]?.bookmaker === o.book ? "positive" : ""}
                   title={q ? "After fees " + american(Math.round(q.effective_price ?? q.price)) : ""}
                 >
-                  {q ? american(q.price) : "—"}
+                  {q ? american(propPrice(q)) : "—"}
                 </PriceTag>
               );
             })}
@@ -302,8 +303,8 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
   );
 }
 
-function useBoard(date: string) {
-  const [snapshot, setData] = useState<BoardData>();
+function useBoard(date: string, suggested: boolean) {
+  const [snapshot, setData] = useState<BoardData & { suggestions?: Suggestions }>();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
@@ -323,11 +324,17 @@ function useBoard(date: string) {
         if (!res.ok) throw new Error("Couldn’t refresh player odds.");
         warning = (await res.json()).error || "";
       }
-      const res = await (action === "logs"
+      if (suggested && action === "logs") params.set("update_logs", "true");
+      const res = await (suggested
+        ? fetch("/api/props/suggested?" + params, { method: "POST", signal })
+        : action === "logs"
         ? fetch("/api/props/stats?" + params, { method: "POST", signal })
         : fetch("/api/props?date=" + date, { signal }));
+      if (suggested && [404, 405].includes(res.status))
+        throw new Error("Restart this dashboard server to enable Suggested props.");
       if (!res.ok) throw new Error("Couldn’t load the props board.");
-      const body: BoardData = await res.json();
+      const body: BoardData & { suggestions?: Suggestions } = await res.json();
+      if (suggested && !body.suggestions) throw new Error("Suggested props unavailable.");
       if (!signal.aborted) {
         setNow(Date.now());
         setData(body);
@@ -342,19 +349,19 @@ function useBoard(date: string) {
   useEffect(() => {
     void load();
     return () => controller.current?.abort();
-  }, [date]);
+  }, [date, suggested]);
   // Lock at the scheduled start even if the board stays open. No polling.
   const [now, setNow] = useState(Date.now);
   const data = useMemo(() => {
-    if (!snapshot) return undefined;
+    if (!snapshot || !!snapshot.suggestions !== suggested) return undefined;
     const games = Object.fromEntries(
       Object.entries(snapshot.games).map(([id, game]) => [
         id,
         game.eligible && Date.parse(game.start) <= now ? { ...game, eligible: false } : game,
       ]),
     );
-    return { ...snapshot, games } as BoardData;
-  }, [snapshot, now]);
+    return { ...snapshot, games };
+  }, [snapshot, now, suggested]);
   useEffect(() => {
     const next = Math.min(
       ...Object.values(data?.games || {})
@@ -386,7 +393,15 @@ export function Props() {
   return <Board key={date} date={date} />;
 }
 function Board({ date }: { date: string }) {
-  const { data, busy, error, load } = useBoard(date);
+  const [params, setParams] = useSearchParams();
+  const suggested = params.get("view") === "suggested";
+  const { data, busy, error, load } = useBoard(date, suggested);
+  function switchView(next: boolean) {
+    const query = new URLSearchParams(params);
+    if (next) query.set("view", "suggested");
+    else query.delete("view");
+    setParams(query);
+  }
   const [market, setMarket] = useState<Market>("shots");
   const [side, setSide] = useState<Side>("over");
   const [book, setBook] = useState("");
@@ -439,11 +454,13 @@ function Board({ date }: { date: string }) {
     );
   }
   const sortedColumn = sort === "fair" ? "implied" : sort;
-  const all = useMemo(() => (data ? buildRows(data, market, side, book) : []), [data, market, side, book]);
+  const all = useMemo(() => (data && !suggested ? buildRows(data, market, side, book) : []), [data, market, side, book, suggested]);
   const games = Object.values(data?.games || {});
-  const selected = games.filter((g) => !game || String(g.game_id) === game);
-  const eligible = selected.filter((g) => g.eligible).length;
-  const toUpdate = selected.flatMap((g) => g.ids).filter((pid) => data?.players[pid].needs_log).length;
+  const selected = games.filter((g) => suggested || !game || String(g.game_id) === game);
+  const refreshGame = suggested ? "" : game;
+  const refreshable = suggested ? selected.filter((g) => date === todayEt() && g.eligible) : selected;
+  const eligible = refreshable.filter((g) => g.eligible).length;
+  const toUpdate = refreshable.flatMap((g) => g.ids).filter((pid) => data?.players[pid]?.needs_log).length;
   const thresholds = [...new Set(all.map((r) => r.point))].sort((a, b) => a - b);
   const query = normalized(search.trim());
   const filtered = all
@@ -460,7 +477,7 @@ function Board({ date }: { date: string }) {
               ? !r.game.eligible
               : !!r.change || (r.main && r.point !== r.firstPoint))) &&
         (!rate || (r.last10.rate ?? -1) >= Number(rate)) &&
-        (!price || r.quote.price >= Number(price)) &&
+        (!price || propPrice(r.quote) >= Number(price)) &&
         (!query || normalized([r.player.name, r.player.team, r.opponent].join(" ")).includes(query)),
     )
     .sort((a, b) => compare(a, b, sort, asc));
@@ -508,34 +525,43 @@ function Board({ date }: { date: string }) {
             disabled={!!busy}
             onClick={() => void load()}
           />
-          {!!toUpdate && (
+          {(!!toUpdate || (suggested && !!data?.suggestions?.priced && !data.suggestions.ranks_ready)) && (
             <RefreshButton
-              label={`NHL logs (${toUpdate})`}
-              description="Update only missing or expired NHL logs for priced players in the selected games. No odds credits."
+              label={suggested ? "NHL stats" : `NHL logs (${toUpdate})`}
+              description={suggested ? "Update NHL logs and opponent ranks. No odds credits." : "Update only missing or expired NHL logs for priced players in the selected games. No odds credits."}
               busy={busy === "logs"}
               disabled={!!busy}
-              onClick={() => void load("logs", game)}
+              onClick={() => void load("logs", refreshGame)}
             />
           )}
           {data?.manual_refresh_enabled && data.configured && !!credits && (
             <RefreshButton
-              label={game ? "Game odds" : "Slate odds"}
+              label={refreshGame ? "Game odds" : "Slate odds"}
               detail={`≤${credits} credits`}
-              ariaLabel={`Refresh ${game ? "game" : "slate"} odds · ≤${credits} credits`}
+              ariaLabel={`Refresh ${refreshGame ? "game" : "slate"} odds · ≤${credits} credits`}
               description={`Request new prices for ${eligible} eligible games. Uses odds API credits.`}
               busy={busy === "odds"}
               disabled={!!busy}
-              onClick={() => void load("odds", game)}
+              onClick={() => void load("odds", refreshGame)}
             />
           )}
         </RefreshMenu>
       </header>
+      <div className="pb-views" role="group" aria-label="Props view">
+        <button aria-pressed={!suggested} onClick={() => switchView(false)}><Table2 size={14} /> Board</button>
+        <button aria-pressed={suggested} onClick={() => switchView(true)}><Crosshair size={14} /> Suggested</button>
+      </div>
       {status && (
         <p className="warning" role="alert">
           {status}
         </p>
       )}
       {data && !data.configured && <p>Odds updates are unconfigured. Any saved prices remain available.</p>}
+      {suggested ? (
+        data?.suggestions
+          ? <SuggestedProps report={data.suggestions} date={date} games={games} toUpdate={toUpdate} />
+          : !error && <p role="status">Checking prices and results…</p>
+      ) : <>
       <div className="pb-tools">
         <div className="pb-markets">
           <div className="pb-segment">
@@ -672,6 +698,7 @@ function Board({ date }: { date: string }) {
           </p>
           <p>
             Prices shorter than {american(minimumOdds)} before or after fees are excluded.
+            Novig prices include the pregame taker fee. Hover for the raw quote.
             Best odds favor fresh quotes, then the highest payout after fees. Implied
             uses the displayed American price. No-vig is the median across books after removing the margin
             from each matching pair.
@@ -795,7 +822,7 @@ function Board({ date }: { date: string }) {
                       title={
                         row.observations.length > 1
                           ? row.observations
-                              .map((o) => stamp(o.at) + " · " + o.quote.book + " " + american(o.quote.price))
+                              .map((o) => stamp(o.at) + " · " + o.quote.book + " " + american(propPrice(o.quote)))
                               .join("\n")
                           : row.movementBook ? "One observation saved" : "No matching sharp-book price"
                       }
@@ -854,6 +881,7 @@ function Board({ date }: { date: string }) {
           Show more · {filtered.length - limit} remaining
         </button>
       )}
+      </>}
     </div>
   );
 }

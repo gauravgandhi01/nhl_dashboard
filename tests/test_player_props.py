@@ -58,7 +58,7 @@ def test_prop_liquidity_uses_exact_threshold_and_is_excluded_from_movement():
     assert players['13']['markets']['points'][1]['quotes'][0]['bet_limit'] == 42.75
     main, alt = price_frame(players, 0, include_liquidity=True)['13']['points']
     assert main[2][0][5:] == [15, book['last_update']]
-    assert len(main[2][1]) == 5
+    assert main[2][1][5:] == [None, book['last_update']]
     assert alt[2][0][5:] == [42.75, book['last_update']]
     assert len(price_frame(players, 0)['13']['points'][0][2][0]) == 5
 

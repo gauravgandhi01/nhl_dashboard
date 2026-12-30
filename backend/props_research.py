@@ -6,6 +6,7 @@ from collections import defaultdict
 from .player_props import VERSION, timestamp
 from .odds_config import movement_bookmakers
 from .prop_history import history, meets_minimum, price_frame
+from .prop_suggestions import track
 from .providers import WEB, object_json
 from .service import appearance_series, average, skater_appearances, today_et
 from .stats import league_ranks, number, season_for_date
@@ -26,39 +27,47 @@ def opponent_ranks(rows, cutoff):
     return league_ranks(stats, ['shots', 'goals'])
 
 
-async def board(service, date, *, update_logs=False, game_id=None):
+async def board(service, date, *, update_logs=False, game_id=None, suggested=False):
     data = await service.view(date)
     p = service.p
     cutoff = min(date, today_et())
     season = season_for_date(date)
     books, players, targets, teams = {}, {}, set(), set()
     shot_players = set()
+    rosters, appearances = {}, {}
     for game in data['games'].values():
         roster = game.pop('players')
         at = timestamp(game['retrieved_at'])
-        current = price_frame(roster, at, minimum=MINIMUM_ODDS, include_liquidity=True)
+        current = roster if suggested else price_frame(roster, at, minimum=MINIMUM_ODDS, include_liquidity=True)
         game['ids'] = list(current)
         game['matched_players'] = len(current)
         game['frames'] = []
         if not current:
             continue
-        teams.update([game['away'], game['home']])
+        for key in ('roster_sources', 'usage', 'unmatched_names', 'event_id'):
+            game.pop(key, None)
+        if suggested:
+            rosters[game['game_id']] = roster
+            if not game['eligible'] or date != today_et():
+                continue
         if update_logs and (game_id is None or game['game_id'] == game_id):
             targets.update(current)
         for pid in current:
             player = roster[pid]
+            players[pid] = {key: player[key] for key in ('name', 'team', 'id')}
+            if suggested:
+                continue
             if current[pid].get('shots'):
                 shot_players.add(pid)
-            players[pid] = {key: player[key] for key in ('name', 'team', 'id')}
             for lines in player['markets'].values():
                 for line in lines:
                     for quote in line['quotes']:
                         if meets_minimum(quote['price'], quote.get('effective_price'), MINIMUM_ODDS):
                             books[quote['bookmaker']] = quote['book']
-        game['frames'] = history(p.store.db, game['game_id'], VERSION, minimum=MINIMUM_ODDS)
-        game['frames'].append({'at': at, 'prices': current})
-        for key in ('roster_sources', 'usage', 'unmatched_names', 'event_id'):
-            game.pop(key, None)
+        if not suggested:
+            teams.update([game['away'], game['home']])
+            game['frames'] = history(p.store.db, game['game_id'], VERSION, minimum=MINIMUM_ODDS)
+            game['frames'].append({'at': at, 'prices': current})
 
     async def cached(path):
         return await p.store.last_good(f'{WEB}/{path}', 'NHL', object_json, 'Not cached')
@@ -71,16 +80,19 @@ async def board(service, date, *, update_logs=False, game_id=None):
         rows = (feed.data or {}).get('gameLog')
         if isinstance(rows, list):
             games = skater_appearances(rows, cutoff, season)
-            player['log'] = appearance_series(games)
+            if suggested:
+                appearances[pid] = games
+            else:
+                player['log'] = appearance_series(games)
             if pid in shot_players:
                 recent_games[pid] = [str(game['gameId']) for game in games[:10]]
         player['log_at'] = feed.retrieved_at
         player['needs_log'] = not isinstance(rows, list) or time.time() - (timestamp(feed.retrieved_at) or 0) >= LOG_TTL
 
-    ranks = {}
+    ranks, summary_at = {}, None
     if players:
         await asyncio.gather(*(add_log(pid, player) for pid, player in players.items()))
-        attempts = p.store.load_shot_attempts(season, recent_games)
+        attempts = p.store.load_shot_attempts(season, recent_games) if recent_games else {}
         for pid, game_ids in recent_games.items():
             log = players[pid]['log']
             log['shot_attempts'] = []
@@ -96,7 +108,10 @@ async def board(service, date, *, update_logs=False, game_id=None):
                     player = players.get(str(member['id']))
                     if player and player['team'] == team:
                         player['position'] = member.get('positionCode')
-        summary = await p.stats('team/summary', season, cache_only=True)
+        summary = await p.stats('team/summary', season, cache_only=not (suggested and update_logs))
         ranks = opponent_ranks(summary.data, cutoff)
+        summary_at = summary.retrieved_at
+    if suggested:
+        data['suggestions'] = await track(p, data, rosters, players, appearances, ranks, summary_at)
     return {**data, 'players': players, 'books': books, 'ranks': ranks, 'cutoff': cutoff,
             'movement_books': movement_bookmakers()}

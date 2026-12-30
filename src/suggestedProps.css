@@ -1,0 +1,86 @@
+.pb-views, .sp-heading, .sp h2, .sp summary, .sp-identity, .sp-price, .sp-metrics {
+  display:flex; align-items:center; gap:7px;
+}
+.pb-views { gap:22px; border-bottom:1px solid var(--border); margin-bottom:16px; }
+.pb .pb-views button[aria-pressed] {
+  display:inline-flex; align-items:center; gap:7px; color:var(--muted); font-size:13px;
+  font-weight:550; padding:0 2px 10px; border-bottom:2px solid transparent;
+}
+.pb .pb-views button[aria-pressed=true] { color:var(--green); border-color:var(--green); }
+.sp { font-size:13px; }
+.sp-heading { margin:20px 0 14px; flex-wrap:wrap; gap:8px 12px; font-size:12px; color:var(--muted); }
+.sp h2 { color:#eee; font-size:15px; }
+.sp-heading details { margin-left:auto; }
+.sp-heading details[open] { flex-basis:100%; }
+.sp summary { cursor:pointer; color:var(--blue); }
+.sp-heading summary { justify-content:flex-end; }
+.sp summary::-webkit-details-marker { display:none; }
+.sp-card, .sp-empty, .sp-metrics {
+  border:1px solid var(--border); background:var(--panel); border-radius:8px; padding:16px 20px;
+}
+.sp-empty { color:#b2b7bf; text-align:center; padding:32px 12px; }
+.sp-card + .sp-card { margin-top:12px; }
+.sp-main, .sp-facts, .sp-history > div { display:grid; align-items:center; gap:12px; }
+.sp-main { grid-template-columns:1.45fr 1fr 1fr .65fr; font-size:16px; }
+.sp b, .sp strong, .sp-identity a { font-weight:550; }
+.sp small { color:var(--muted); font-size:11px; display:block; line-height:1.5; font-weight:400; }
+.sp-main small { margin-top:3px; }
+.sp-identity { gap:12px; }
+.sp-identity .logo { width:36px; height:36px; }
+.sp-price { display:inline-flex; vertical-align:middle; font-family:var(--mono); font-weight:500; gap:5px; }
+.sp-price .sportsbook { font-size:14px; }
+.sp-edge { text-align:right; }
+.sp-edge b { font-size:17px; color:var(--green); }
+.sp-facts {
+  grid-template-columns:1.9fr repeat(2,1fr) 1.2fr 1fr 1.25fr; margin-top:14px; border-top:1px solid var(--border);
+  padding-top:12px; color:#aaaeb5; font-size:12px;
+}
+.sp-facts small { margin-bottom:4px; }
+.sp-facts strong { color:#e4e5e7; font-size:13px; }
+.sp .pb-log { margin:0; gap:3px; max-width:240px; }
+.sp .pb-log b { font-size:11px; padding:3px 0; }
+.sp .warning { color:var(--amber); }
+.sp-positive { color:var(--green); }
+.sp-negative { color:#efa99b; }
+.sp-outcome { display:inline-flex; align-items:center; gap:10px; text-transform:capitalize; font-size:12px; }
+.sp-outcome b { text-transform:none; font-family:var(--mono); }
+.sp-record { margin-top:28px; padding-top:4px; border-top:1px solid var(--border); }
+.sp-record h2 { margin-right:auto; }
+.pb .sp-record select { height:29px; flex:0 0 auto; width:auto; }
+.sp-metrics { gap:20px; font-size:19px; font-weight:550; }
+.sp-metrics > div { flex:1; }
+.sp-metrics small { margin-bottom:4px; }
+.sp-metrics .sp-trend { flex:1.5; color:var(--blue); text-align:right; }
+.sp-trend svg { width:100%; height:42px; display:block; }
+.sp-trend small { margin:0; }
+.sp-history { margin-top:16px; font-size:12px; }
+.sp-history summary { margin-bottom:9px; }
+.sp-history summary::before { content:"▸"; }
+.sp-history[open] summary::before { content:"▾"; }
+.sp-history > div { grid-template-columns:1fr 1.5fr 1.25fr 1fr 1fr; padding:10px 0; border-top:1px solid var(--border); }
+.sp-history a { color:var(--blue); }
+.sp-history a:hover { text-decoration:underline; }
+.sp-history .sp-outcome { justify-self:end; }
+@media(max-width:1000px) {
+  .sp-facts { grid-template-columns:1.6fr 1fr 1fr; }
+}
+@media(max-width:740px) {
+  .sp-card, .sp-metrics { padding:13px; }
+  .sp-main { grid-template-columns:1.15fr 1fr; font-size:14px; }
+  .sp-identity { gap:6px; }
+  .sp-identity .logo { width:24px; height:24px; }
+  .sp-line { text-align:right; }
+  .sp-facts { grid-template-columns:1fr 1fr; gap:10px 6px; }
+  .sp-facts > div:first-child { grid-column:span 2; }
+  .sp .pb-log { max-width:none; }
+  .sp-metrics { display:grid; grid-template-columns:1fr 1fr; gap:12px; font-size:16px; }
+  .sp-trend { grid-column:span 2; }
+  .sp-history > div { grid-template-columns:1fr 1fr; gap:6px; }
+  .sp-history .sp-outcome { grid-row:1; grid-column:2; }
+  .sp-history > div > span:first-of-type { grid-column:span 2; font-weight:550; }
+  .sp-history .sp-price { justify-self:end; }
+  .sp-heading { gap:8px; }
+  .sp-heading > span { order:1; width:100%; }
+  .sp-record h2 { width:100%; }
+  .pb .sp-record select { flex:1; }
+}

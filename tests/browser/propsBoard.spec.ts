@@ -91,6 +91,8 @@ test("Novig liquidity follows the displayed prop side without another odds reque
   main[2][0][5] = 74.25;
   main[2][0][6] = "2026-12-30T20:05:00Z";
   main[2][1][5] = 0;
+  alt[2][0][5] = null;
+  alt[2][0][6] = "2026-12-30T20:06:00Z";
   let requests = 0;
   await page.route("**/api/**", route => {
     requests++;
@@ -111,8 +113,10 @@ test("Novig liquidity follows the displayed prop side without another odds reque
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     await prices.last().hover();
     await expect(tip).toContainText("$0.00");
+    await expect(tip).toContainText("Saved ");
     await page.locator(".pb-row").filter({hasText:String(alt[1])}).locator("[data-novig]").first().hover();
     await expect(tip).toContainText("Liquidity unavailable");
+    await expect(tip).toContainText("Quoted 12/30, 3:06 PM ET");
   }
   expect(requests).toBe(1);
 });

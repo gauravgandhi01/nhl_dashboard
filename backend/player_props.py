@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from . import prop_history
 from .first_period_odds import event_game, SOURCE
 from .odds_client import OddsError, novig_limit, odds_client, odds_configured
-from .odds_config import REMOVED_BOOKMAKERS
+from .odds_config import REMOVED_BOOKMAKERS, bookmaker_fees
 from .odds_fees import effective_american
 from .player_identity import resolve_player
 from .service import display_name
@@ -48,6 +48,7 @@ def eligible(game):
 
 def normalize_props(event, roster, aliases=None):
     players, unresolved, seen = {}, set(), set()
+    fees = bookmaker_fees()
     for book in event.get('bookmakers', []):
         if book.get('key') not in BOOKS:
             continue
@@ -86,7 +87,7 @@ def normalize_props(event, roster, aliases=None):
                     line = {'id': line_id, 'market': key, 'point': point, 'alternate': alternate, 'quotes': []}
                     lines.append(line)
                 limit = novig_limit(book['key'], outcome)
-                line['quotes'].append({'side': side, 'price': int(price), 'effective_price': effective_american(book['key'], price),
+                line['quotes'].append({'side': side, 'price': int(price), 'effective_price': effective_american(book['key'], price, fees),
                     **({'bet_limit': limit} if limit is not None else {}),
                     'bookmaker': book['key'], 'market': key,
                     'book': book.get('title') or book['key'], 'updated_at': market.get('last_update') or book.get('last_update')})
@@ -107,6 +108,7 @@ class PlayerProps:
         row = self.p.store.db.execute('SELECT body,fetched,attempted,error FROM player_prop_odds WHERE game_id=? AND version=?',
                                       (game['id'], VERSION)).fetchone()
         body = prop_history.decode_snapshot(row[0]) if row and row[0] else {'players': {}, 'unmatched_names': []}
+        fees = bookmaker_fees()
         players = {}
         for pid, player in body.get('players', {}).items():
             markets = {}
@@ -117,6 +119,10 @@ class PlayerProps:
                     markets[family] = []
                 for line in lines:
                     quotes = [q for q in line['quotes'] if q['bookmaker'] not in REMOVED_BOOKMAKERS]
+                    # Old Novig snapshots have no fee. Always start from the feed, never the net price.
+                    for q in quotes:
+                        if q['bookmaker'] == 'novig':
+                            q['effective_price'] = effective_american('novig', q['price'], fees)
                     if quotes:
                         markets.setdefault(family, []).append({**line, 'quotes': quotes})
             if markets:
@@ -190,6 +196,8 @@ class PlayerProps:
             result['error'] = 'Schedule unavailable; props not requested'
             return result
         games = [g for g in schedule.data['games'] if game_id is None or g['id'] == game_id]
+        if schedule.stale:
+            result['schedule_stale'] = True
         should_refresh = refresh
         if should_refresh and schedule.stale:
             result['error'] = 'Schedule is stale; props not requested'

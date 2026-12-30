@@ -27,7 +27,7 @@ def net_decimal(bookmaker: str | None, price: int | float, fees=None) -> float |
         return decimal
     if fee['type'] == 'profit_pct':
         return 1 + (decimal - 1) * (1 - fee['value'])
-    if fee['type'] == 'kalshi_taker':
+    if fee['type'] in ('kalshi_taker', 'contract_taker'):
         probability = 1 / decimal
         cost = probability + fee['coefficient'] * probability * (1 - probability)
         return 1 / cost if cost > 0 else decimal

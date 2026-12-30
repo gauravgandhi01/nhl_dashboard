@@ -533,7 +533,10 @@ in the current season.
   allow fewer. The outer fifths use stronger shades and middle ranks stay neutral.
   Colors stay the same for Over and Under. Missing ranks show a dash.
 - Price selection favors quotes fresh at capture and then payout after configured fees.
-  Implied probability uses the listed price. No-vig takes the median after normalizing
+  Novig prop prices include the estimated [pregame taker fee](https://support.novig.com/en/articles/16195057-fees-on-novig).
+  For raw implied probability P, the all-in cost is P + 0.03 × P × (1 − P).
+  Hover to see the original quote. Implied probability uses the displayed price.
+  No-vig takes the median after normalizing
   each book’s matching two-sided market, with one pair per book. Historical rates
   describe observed results and do not predict outcomes.
 - Movement compares the first retained and latest implied probabilities for the
@@ -553,6 +556,46 @@ in the current season.
   SQLite stores compressed history and compresses new current snapshots, while
   existing JSON snapshots remain readable. Season cleanup removes both tables’
   older rows. No additional polling or scheduled work is required.
+
+### Suggested props
+
+Open **Props → Suggested** on game day (`/props?view=suggested`). Opening
+or refreshing the tab calls `POST /api/props/suggested?date=YYYY-MM-DD`.
+It uses saved prices, screens the full slate independently of Board filters,
+and saves qualifying picks in the dashboard SQLite table `prop_suggestions`.
+**Refresh → NHL stats** updates expired player logs and team summaries.
+Only **Slate odds** requests paid prices. No picks are added on days the
+screen isn't run. Past dates show the original selections.
+
+- The screen considers regular-season half lines on shots, assists, points and goals,
+  including equivalent anytime scorer quotes. Both the snapshot and the
+  quotes must be less than an hour old. At least three distinct books must
+  have matching two-sided markets. The median no-vig probability anchors
+  the estimate. The best after-fee payout must be between 1.50 and 3.50
+  decimal. Its break-even probability may be at most one percentage point
+  above consensus or seven below it.
+- Skaters need 20 prior appearances, a game within ten days and at least
+  12 minutes per game over the last five. Usage compares those five to
+  the previous 15. A change over 5% against the side disqualifies the pick.
+  The opponent must be in the favorable 37.5% of the league by shots or
+  goals allowed. Both last-ten and season hit rates must clear break-even
+  by at least eight and three percentage points respectively.
+- The estimate weights consensus 65%, games preceding the last ten 20%
+  and the latest ten 15%. Each observed rate is shrunk toward consensus
+  with 15 equivalent games. Opponent and usage adjustments each contribute
+  up to 1.5 percentage points. This heuristic has no established calibration.
+  Picks need an estimated edge of at least three percentage points. Each
+  scan fills remaining slots in descending edge order, up to three per day
+  and one per player and game. Saved picks are never replaced.
+  The card shows the latest cached net price and its edge against the original
+  estimate. Saved odds and grading use the original quote after fees. Pre-fee
+  V1 Novig selections retain their raw snapshot and use the corrected fee
+  for display and settlement.
+- Each visit checks pending games across all dates against final NHL box
+  scores by game and player ID. A win earns the saved net decimal payout
+  less one unit. A loss costs one unit. Scratches and canceled or postponed
+  games are void when confirmed. Missing results stay open. ROI divides
+  net units by wins plus losses. The paper record is separate from My Bets.
 
 ## Shared Player Props
 

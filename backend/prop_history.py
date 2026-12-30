@@ -3,7 +3,8 @@ import json
 import zlib
 from datetime import datetime
 
-from .odds_config import REMOVED_BOOKMAKERS, movement_bookmakers
+from .odds_config import REMOVED_BOOKMAKERS, bookmaker_fees, movement_bookmakers
+from .odds_fees import effective_american
 
 # The current observation already lives in player_prop_odds.
 MAX_ARCHIVED = 9
@@ -38,7 +39,14 @@ def meets_minimum(price, effective, minimum):
 
 
 def price_frame(players, fetched, allowed=None, *, minimum=None, include_liquidity=False):
-    """Keep liquidity on the current board only so size changes never create price moves."""
+    """Keep quote metadata off archived frames so time and size never create price moves."""
+    def pack(q):
+        fields = [q['bookmaker'], q['side'], q['price'], round(q.get('effective_price') or q['price'], 6),
+                  stale_at_capture(q, fetched)]
+        if include_liquidity and q['bookmaker'] == 'novig':
+            fields.extend([q.get('bet_limit'), q.get('updated_at')])
+        return fields
+
     result = {}
     for pid, player in players.items():
         markets = {}
@@ -47,11 +55,7 @@ def price_frame(players, fetched, allowed=None, *, minimum=None, include_liquidi
                 continue
             entries = []
             for line in lines:
-                quotes = sorted([q['bookmaker'], q['side'], q['price'],
-                                 round(q.get('effective_price') or q['price'], 6),
-                                 stale_at_capture(q, fetched)] +
-                                ([q['bet_limit'], q.get('updated_at')] if include_liquidity and 'bet_limit' in q else [])
-                                for q in line['quotes']
+                quotes = sorted(pack(q) for q in line['quotes']
                                 if q['bookmaker'] not in REMOVED_BOOKMAKERS
                                 and (allowed is None or q['bookmaker'] in allowed)
                                 and meets_minimum(q['price'], q.get('effective_price'), minimum))
@@ -92,12 +96,16 @@ def archive_previous(db, game_id, version):
 
 def history(db, game_id, version, *, minimum=None):
     tracked = movement_bookmakers()
+    fees = bookmaker_fees()
 
     def visible_prices(blob):
         prices = {}
         for pid, markets in json.loads(zlib.decompress(blob)).items():
             for family, lines in markets.items():
                 for market, point, quotes in lines:
+                    for q in quotes:
+                        if q[0] == 'novig':
+                            q[3] = round(effective_american(q[0], q[2], fees), 6)
                     visible = [q for q in quotes if q[0] in tracked and meets_minimum(q[2], q[3], minimum)]
                     if visible:
                         prices.setdefault(pid, {}).setdefault(family, []).append([market, point, visible])

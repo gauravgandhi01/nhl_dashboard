@@ -104,6 +104,8 @@ def test_board_uses_saved_data_and_refreshes_only_requested_nhl_logs(tmp_path, m
         assert skater['position'] == 'C' and skater['needs_log']
         assert not data['games'][str(GAME)]['eligible']
         assert len(data['games'][str(GAME)]['frames']) == 1
+        current = data['games'][str(GAME)]['frames'][0]
+        assert current['prices']['18']['shots'][0][2][0][5:] == [None, '2026-11-28T13:00:00Z']
         assert not history(store.db, GAME, VERSION)
         await board(service, DATE, update_logs=True, game_id=GAME + 1)
         assert not calls
@@ -120,9 +122,14 @@ def test_board_uses_saved_data_and_refreshes_only_requested_nhl_logs(tmp_path, m
         assert hidden['games'][str(GAME)]['frames'] == []
         assert not hidden['players'] and not hidden['books']
         save(store, GAME, -1500, now + 1)
+        # The raw boundary is below the cutoff after Novig's pregame taker fee.
+        assert not (await board(service, DATE))['games'][str(GAME)]['frames']
+        save(store, GAME, -1456, now + 2)
+        assert not (await board(service, DATE))['games'][str(GAME)]['frames']
+        save(store, GAME, -1455, now + 3)
         boundary = await board(service, DATE, update_logs=True)
         frames = boundary['games'][str(GAME)]['frames']
-        assert [f['prices']['18']['shots'][0][2][0][2] for f in frames] == [-115, -1500]
+        assert [f['prices']['18']['shots'][0][2][0][2] for f in frames] == [-115, -1455]
         await store.close()
     asyncio.run(run())
 

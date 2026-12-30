@@ -133,6 +133,7 @@ def player_prop_market_limit(config=None):
 
 
 DEFAULT_BOOKMAKER_FEES = {
+    'novig': {'type': 'contract_taker', 'coefficient': 0.03},
     'prophetx': {'type': 'profit_pct', 'value': 0.02},
     'kalshi': {'type': 'kalshi_taker', 'coefficient': 0.07},
 }
@@ -161,10 +162,10 @@ def bookmaker_fees(config=None):
             if pct < 0 or pct >= 1:
                 raise ValueError('profit_pct bookmaker fees must be between 0 and 1')
             result[bookmaker] = {'type': fee_type, 'value': pct}
-        elif fee_type == 'kalshi_taker':
+        elif fee_type in ('kalshi_taker', 'contract_taker'):
             coefficient = float(value.get('coefficient'))
             if coefficient < 0 or coefficient >= 1:
-                raise ValueError('kalshi_taker coefficient must be between 0 and 1')
+                raise ValueError(f'{fee_type} coefficient must be between 0 and 1')
             result[bookmaker] = {'type': fee_type, 'coefficient': coefficient}
         else:
             raise ValueError(f"Unsupported bookmaker fee type: {fee_type}")

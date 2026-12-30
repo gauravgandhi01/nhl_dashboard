@@ -1,4 +1,4 @@
-import { bestQuote, propLines, type PropLine, type Quote } from "./PlayerProps";
+import { bestQuote, propLines, propPrice, type PropLine, type Quote } from "./PlayerProps";
 import { countWindow, type AppearanceLog, statLine } from "./lineCounts";
 
 export const minimumOdds = -1500;
@@ -6,7 +6,7 @@ export const markets = { shots: "Shots on goal", points: "Points", scorer: "Goal
 export type Market = keyof typeof markets;
 export type Side = "over" | "under";
 type Price = [book: string, side: string, price: number, effective: number, stale: boolean,
-  betLimit?: number, updatedAt?: string | null];
+  betLimit?: number | null, updatedAt?: string | null];
 type Lines = Record<string, [market: string, point: number | null, quotes: Price[]][]>;
 type Frame = { at: number; prices: Record<string, Lines> };
 export type BoardGame = {
@@ -75,8 +75,9 @@ function linesAt(frame: Frame, player: Skater, market: Market, books: BoardData[
             effective_price,
             stale_at_capture,
             market,
-            bet_limit,
+            bet_limit: bet_limit ?? undefined,
             updated_at: updated_at ?? null,
+            captured_at: frame.at,
           })),
       }))
       .filter((l) => l.quotes.length);
@@ -153,7 +154,7 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
           const spec = statLine(market, point)!;
           const values = player.log?.[spec.key];
           const quote = quoteFor(line, side)!;
-          const price = implied(quote.price);
+          const price = implied(propPrice(quote));
           // Keep the live shopping quote independent of the same-book comparison.
           let observations: { at: number; quote: Quote }[] = [];
           let firstPoint = point;
@@ -177,7 +178,7 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
             if (samples.length > 1) break;
           }
           const change = observations.length > 1
-            ? implied(observations.at(-1)!.quote.price) - implied(observations[0].quote.price)
+            ? implied(propPrice(observations.at(-1)!.quote)) - implied(propPrice(observations[0].quote))
             : null;
           const offers = comparison(
             allLines.find((l) => threshold(l) === point)!,

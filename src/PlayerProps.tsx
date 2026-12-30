@@ -11,6 +11,7 @@ export type Quote = {
   price: number;
   effective_price?: number | null;
   bet_limit?: number;
+  captured_at?: number;
   bookmaker: string;
   book: string;
   market?: string;
@@ -52,6 +53,10 @@ type PropData = {
 export type PropsState = ReturnType<typeof usePlayerProps>;
 
 export const american = (n: number) => (n > 0 ? `+${n}` : String(n));
+
+// Novig shows the all-in cost of taking a pregame order in the app.
+export const propPrice = (quote: Quote) =>
+  quote.bookmaker === "novig" ? Math.round(quote.effective_price ?? quote.price) : quote.price;
 
 export function oddsTone(price: number) {
   if (!Number.isFinite(price)) return "odds-even";
@@ -253,7 +258,7 @@ function Price({
   showBook?: boolean;
 }) {
   if (!quote) return <span className="prop-missing">{prefix} --</span>;
-  const title = `${quote.book}: ${quote.side} ${american(quote.price)}${quote.source_side ? `; source: goals ${quote.source_side} ${quote.source_point}` : ""}${quote.market?.endsWith("_alternate") ? "; alternate market" : ""}; updated ${stamp(quote.updated_at)}`;
+  const title = `${quote.book}: ${quote.side} ${american(propPrice(quote))}${quote.source_side ? `; source: goals ${quote.source_side} ${quote.source_point}` : ""}${quote.market?.endsWith("_alternate") ? "; alternate market" : ""}; updated ${stamp(quote.updated_at)}`;
   return (
     <PriceTag quote={quote}
       className="prop-quote"
@@ -262,7 +267,7 @@ function Price({
       aria-label={title}
     >
       {prefix && <span>{prefix} </span>}
-      <b className={oddsTone(quote.price)}>{american(quote.price)}</b>
+      <b className={oddsTone(propPrice(quote))}>{american(propPrice(quote))}</b>
       {showBook && <small><Sportsbook compact id={quote.bookmaker} name={quote.book} /></small>}
     </PriceTag>
   );

@@ -7,8 +7,10 @@ type Quote = {
   bookmaker?: string;
   book?: string;
   price: number;
+  effective_price?: number | null;
   bet_limit?: number;
   updated_at?: string | null;
+  captured_at?: number;
 };
 
 export type Limits<S extends string> = Partial<
@@ -57,6 +59,17 @@ const dollars = new Intl.NumberFormat("en-US", {
   currency: "USD",
 });
 
+function quoteTime(quote: Quote) {
+  const reported = formatTimestamp(quote.updated_at ?? null, "");
+  if (reported) return <small>Quoted {reported}</small>;
+  if (quote.captured_at) {
+    const saved = new Date(quote.captured_at * 1000);
+    if (Number.isFinite(saved.getTime()))
+      return <small>Saved {formatTimestamp(saved.toISOString())}</small>;
+  }
+  return quote.bet_limit != null ? <small>Saved snapshot</small> : null;
+}
+
 function NovigPrice({
   quote,
   as: Tag = "span",
@@ -87,8 +100,9 @@ function NovigPrice({
     value != null && Number.isFinite(value) && value >= 0
       ? dollars.format(value)
       : null;
-  const odds = (quote.price > 0 ? "+" : "") + quote.price;
-  const above = anchor && anchor.top > 100;
+  const price = Math.round(quote.effective_price ?? quote.price);
+  const odds = (price > 0 ? "+" : "") + price;
+  const above = anchor && anchor.top > 135;
   return (
     <Tag
       tabIndex={0}
@@ -119,6 +133,9 @@ function NovigPrice({
             <div>
               <Sportsbook name="Novig" /> Novig <b>{odds}</b>
             </div>
+            {price !== quote.price && (
+              <small>Raw {quote.price > 0 ? "+" : ""}{quote.price} · Taker fee included</small>
+            )}
             {amount ? (
               <>
                 <strong>{amount}</strong> available at this price
@@ -126,12 +143,7 @@ function NovigPrice({
             ) : (
               "Liquidity unavailable"
             )}
-            <small>
-              {quote.updated_at
-                ? formatTimestamp(quote.updated_at, "Time unavailable")
-                : "No quote time"}{" "}
-              · Snapshot
-            </small>
+            {quoteTime(quote)}
           </div>,
           document.body,
         )}

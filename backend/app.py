@@ -246,6 +246,13 @@ async def props_stats(date: Date | None = None, game_id: int | None = None):
     return JSONResponse(odds_refresh_payload(result))
 
 
+@app.post('/api/props/suggested')
+async def suggested_props(date: Date | None = None, update_logs: bool = False):
+    result = await props_board(app.state.player_props, date.isoformat() if date else today_et(),
+                               suggested=True, update_logs=update_logs)
+    return JSONResponse(odds_refresh_payload(result))
+
+
 @app.get('/api/player-props')
 async def player_props(date: Date | None = None, game_id: int | None = None):
     return odds_refresh_payload(await app.state.player_props.view(date.isoformat() if date else today_et(), game_id))
