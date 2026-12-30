@@ -8,11 +8,12 @@ import sqlite3
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from . import bet_api
 from .cache import Store
 from .closing_lines import snapshot as closing_lines_snapshot
 from .stats import season_for_date
@@ -93,6 +94,7 @@ async def lifespan(app):
     store = Store(database_path(ROOT))
     providers = Providers(store)
     app.state.dashboard = Dashboard(providers)
+    app.state.bets = None
     app.state.first_period = FirstPeriod(providers)
     app.state.first_period_odds = FirstPeriodOdds(providers)
     app.state.streaks = Streaks(providers)
@@ -132,12 +134,15 @@ async def lifespan(app):
         await app.state.first_period.close()
         await app.state.streaks.close()
         await app.state.league_players.close()
+        if app.state.bets:
+            await app.state.bets.close()
         await store.close()
 
 
 app = FastAPI(title='NHL Matchup Dashboard', lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=3)
 app.include_router(lineup_upload_router)
+app.include_router(bet_api.router)
 
 
 @app.get('/api/health')
@@ -338,12 +343,15 @@ if (ROOT / 'dist' / 'assets').exists():
 
 
 @app.get('/{path:path}')
-async def frontend(path: str):
+async def frontend(path: str, request: Request):
     if path.startswith('api/'):
         raise HTTPException(404, 'Unknown API route')
     index = ROOT / 'dist' / 'index.html'
     if not index.exists():
         raise HTTPException(503, 'Build the frontend first with npm run build.')
+    if bet_api.local_instance(request):
+        html = index.read_text().replace('<head>', '<head><meta name="local-bets" content="enabled">', 1)
+        return Response(html, media_type='text/html', headers={'Cache-Control': 'no-store'})
     return FileResponse(index, headers={'Cache-Control': 'no-store'})
 
 

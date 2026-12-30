@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatTimestamp } from "./dates";
-import { sportsbookCode } from "./Moneylines";
+import { Sportsbook } from "./Sportsbook";
 import { american } from "./PlayerProps";
 import { implied } from "./propBoard";
 
@@ -298,7 +298,7 @@ export function MarketGap({ market, over }: { market?: Market; over: number }) {
   const p = market.fair_over ?? noVig(market);
   const book = market.name || market.bookmaker;
   const consensus = (market.paired_books ?? 1) > 1;
-  const label = consensus ? "Consensus" : book ? sportsbookCode(market.bookmaker, book) : "Market";
+  const label = consensus ? "Consensus" : book ? <Sportsbook compact id={market.bookmaker} name={book} /> : "Market";
   return (
     <div className="fp-gap">
       <span title={consensus ? `Median no-vig probability across ${market.paired_books} books` : book}>
@@ -432,7 +432,7 @@ export function BookHistory({
                 {pairs.map(({ book, name, total, first, latest }) => (
                   <tr key={book + ":" + total}>
                     <td title={name} aria-label={name}>
-                      {sportsbookCode(book, name)}
+                      <Sportsbook compact id={book} name={name} />
                     </td>
                     <td>{total}</td>
                     {[first, latest].map((v, i) => (

@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { Game, Source, Stats, Starter, Team } from "./types";
 import { todayEt, formatDate, formatTimestamp } from "./dates";
-import { sportsbookCode } from "./Moneylines";
+import { Sportsbook } from "./Sportsbook";
 import { isLive, useScores } from "./SlateScores";
 
 type Window = "season" | "last5" | "last10";
@@ -300,7 +300,7 @@ function PriceLine({ price }: { price?: Price }) {
   const book = price.over_name || price.name || key;
   return (
     <div className="fp-price" title="Best available prices at this total after configured fees">
-      <span>{split ? "1P" : `${book ? sportsbookCode(key, book) : "Market"} 1P`}</span>
+      <span>{!split && <>{book ? <Sportsbook compact id={key} name={book} /> : "Market"} </>}1P</span>
       <strong>{price.total}</strong>
       {(["over", "under"] as const).map((side) => {
         const id = price[`${side}_bookmaker`] ?? price.bookmaker;
@@ -312,7 +312,7 @@ function PriceLine({ price }: { price?: Price }) {
         return (
           <span key={side} aria-label={label} title={`${label}.${fees}`}>
             {side === "over" ? "O" : "U"} {money(price[side])}
-            {split && <small> {sportsbookCode(id, name)}</small>}
+            {split && <small> <Sportsbook compact id={id} name={name} /></small>}
           </span>
         );
       })}

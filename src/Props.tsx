@@ -1,3 +1,4 @@
+import { Sportsbook } from "./Sportsbook";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Search, Star } from "lucide-react";
@@ -100,7 +101,7 @@ function Price({ quote }: { quote?: Quote }) {
       }
     >
       <strong>{american(quote.price)}</strong>
-      <small>{quote.book}</small>
+      <small><Sportsbook id={quote.bookmaker} name={quote.book} /></small>
     </span>
   );
 }
@@ -227,7 +228,7 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
       </section>
       <section>
         <h3>
-          Price history · {row.movementBook || "Sharp books"} · {row.side} {row.point}
+          Price history · {row.movementBook ? <Sportsbook name={row.movementBook} /> : "Sharp books"} · {row.side} {row.point}
         </h3>
         {obs.length > 1 ? (
           <Trend row={row} />
@@ -248,7 +249,7 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
                     : ""}
             </span>
             <time>{stamp(at)}</time>
-            <span>{quote.book}</span>
+            <span><Sportsbook id={quote.bookmaker} name={quote.book} /></span>
             <b>{american(quote.price)}</b>
           </div>
         ))}
@@ -268,7 +269,7 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
         </div>
         {row.offers.map((o) => (
           <div className="pb-offer" key={o.book}>
-            <span>{(o.over || o.under)?.book}</span>
+            <span><Sportsbook id={o.book} name={(o.over || o.under)?.book || o.book} /></span>
             {(["over", "under"] as const).map((s) => {
               const q = o[s];
               return (

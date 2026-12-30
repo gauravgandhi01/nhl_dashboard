@@ -41,6 +41,7 @@ import { Streaks } from "./Streaks";
 import { StanleyCup } from "./StanleyCup";
 import { BookMovement, Deployment } from "./PuckMarkets";
 import { ClosingLines, type ClosingLinesData } from "./ClosingLines";
+import { Bets } from "./Bets";
 import { OddsAdmin } from "./OddsAdmin";
 import { usePlayerProps, PropsControls, PropsRefreshButton, CompactProps, type PropsState } from "./PlayerProps";
 import { useMoneylines, moneylineMove, MoneylineControls, TeamMoneyline, PinnacleOpener, GameTotal, PregameOdds } from "./Moneylines";
@@ -155,7 +156,7 @@ function TopbarDateControls() {
   const seasonStart = Number(now.slice(0, 4)) - Number(now.slice(5, 7) < "07");
   const minimum = propsPage ? seasonStart + "-07-01" : now;
   const [params, setParams] = useSearchParams();
-  if (pathname === "/closing-lines" || (pathname === "/stanley-cup" && params.get("view") === "market")) return null;
+  if (pathname === "/bets" || pathname === "/closing-lines" || (pathname === "/stanley-cup" && params.get("view") === "market")) return null;
   const date = /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "")
     ? params.get("date")!
     : today();
@@ -1510,7 +1511,7 @@ function ClosingLinesPage({ league = false }: { league?: boolean }) {
   return <ClosingLines data={data} league={league} />;
 }
 
-function DashboardNav() {
+function DashboardNav({ bets }: { bets: boolean }) {
   const location = useLocation();
   const [params] = useSearchParams();
   const date = params.get("date") || today();
@@ -1560,6 +1561,7 @@ function DashboardNav() {
       >
         Closing Lines
       </Link>
+      {bets && <Link to="/bets" aria-current={location.pathname === "/bets" ? "page" : undefined}>My Bets</Link>}
     </nav>
   );
 }
@@ -1580,18 +1582,20 @@ function TopbarBrand() {
 }
 
 function App() {
+  const bets = !!document.querySelector('meta[name="local-bets"]');
   return (
     <BrowserRouter>
       <OddsAdmin />
       <div className="topbar">
         <TopbarBrand />
         <TopbarDateControls />
-        <DashboardNav />
+        <DashboardNav bets={bets} />
       </div>
       <main>
         <Routes>
           <Route path="/" element={<Slate />} />
           <Route path="/props" element={<Props />} />
+          {bets && <Route path="/bets" element={<Bets />} />}
           <Route path="/players" element={<Players />} />
           <Route path="/goalies" element={<Goalies />} />
           <Route path="/streaks" element={<Streaks />} />

@@ -2957,3 +2957,25 @@ tr:hover td {
     min-height: 30px;
   }
 }
+
+/* Keep the label's original line box and cap its width at one small icon. */
+.sportsbook {
+  display: inline-block;
+  position: relative;
+  max-width: 1.2em;
+  vertical-align: baseline;
+}
+.sportsbook > span {
+  display: block;
+  white-space: nowrap;
+  overflow: clip;
+  opacity: 0;
+}
+.sportsbook > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 2px;
+}

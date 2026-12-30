@@ -1,3 +1,4 @@
+import { Sportsbook } from "./Sportsbook";
 import { formatTimestamp } from "./dates";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -58,16 +59,6 @@ export function oddsTone(price: number) {
   if (price < 220) return "odds-lean-long";
   return "odds-long";
 }
-const shortBook: Record<string, string> = {
-  betonlineag: "BO",
-  draftkings: "DK",
-  fanatics: "FN",
-  fanduel: "FD",
-  kalshi: "KL",
-  novig: "NV",
-  prophetx: "PX",
-  williamhill_us: "CZ",
-};
 const stamp = (value: string | null) => formatTimestamp(value, "time unavailable");
 const old = (q: Quote) =>
   !q.updated_at ||
@@ -270,7 +261,7 @@ function Price({
     >
       {prefix && <span>{prefix} </span>}
       <b className={oddsTone(quote.price)}>{american(quote.price)}</b>
-      {showBook && <small>{shortBook[quote.bookmaker] || quote.book}</small>}
+      {showBook && <small><Sportsbook compact id={quote.bookmaker} name={quote.book} /></small>}
     </span>
   );
 }

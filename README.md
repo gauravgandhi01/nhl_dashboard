@@ -333,6 +333,55 @@ official. Hidden tabs pause updates. Game status changes only read cached odds.
 Date/scope changes
 do not mutate any upstream data. First league-wide loads may take a minute.
 
+## My Bets
+
+Start the dashboard with `python3 run.py` and open **My Bets** at `/bets`.
+The local launcher enables the tab on loopback only. Set `NHL_BETS_LOCAL=0`
+to disable it. Render always disables the API and hides the tab. Keep the
+local server private. This setting does not change sharing on the source sheet.
+
+The backend reads the published CSV URL from the existing betting report's
+`~/betting_report/betting_analysis/run_betting_cron.sh` without executing it.
+Set `NHL_BETS_SHEET_URL` to override it or leave that variable explicitly
+empty to use the local CSV alone. The fallback is
+`~/betting_report/betting_analysis/bets.csv`, configurable via `NHL_BETS_CSV`.
+The source dates are M/D in chronological order beginning in 2025.
+Only NHL rows dated September 29, 2026 through June 30, 2027 are imported.
+The optional Live column accepts Yes, True, 1 or Live. Other rows have
+unknown placement timing. The sheet is the sole source of grades and money.
+
+- **Overview** shows paid results and all-in net. Flat ROI averages each
+  settled positive-risk ticket's net divided by its risk. Pushes and cash-outs
+  contribute to profit and stake. Hit rate uses only wins and losses.
+- **Trends & Spots** combines filters and groups results by line, player,
+  venue, rest, price and other attributes. Set minimum paid picks to zero
+  to include small samples. Team splits for game totals overlap. Parlays and
+  round robins carry one financial result each. Their legs are counted separately.
+  The first-period over 1.5 comparison uses verified period results through
+  the latest ticket date. Simulated returns use one unit per available
+  BetOnline quote. Archived forecasts use the last recorded pregame snapshot,
+  which can be later than ticket placement.
+- **Live** shows provisional progress for recognized open selections.
+  Expand a pick to see the book, odds, stake, potential profit and full ticket.
+  Matching player lines of the same ticket type share a progress row. The
+  stacked icon shows how many tickets it represents. PAR marks a parlay and
+  RR marks a round robin.
+  The visible page checks the sheet each minute and NHL feeds every 20 seconds
+  during games. Publication delays, official corrections, missing players
+  and book-specific rules can affect the display. No odds refresh is triggered.
+- **History** expands individual tickets and groups repeated selections.
+  **Review** lets you assign players or correct a matchup on its recorded date,
+  including several tickets together. **Void leg** excludes a scratched parlay
+  or round-robin leg from live tracking and leg statistics. **Mark as standalone**
+  keeps a single ticket without a matchup or player assignment. Both preserve
+  the full ticket's stake and sheet result. Undo either action under **Saved**.
+
+The ignored local file `data/my-bets.sqlite3` holds the latest NHL snapshot
+and manual assignments. Keep it when clearing other caches. Grades survive
+a rematch because assignments use date, pick, market type, book, odds, stake
+and duplicate occurrence. Editing those fields can require a new assignment.
+On a fresh install, allow the NHL caches to populate before reviewing matches.
+
 ## Closing Lines
 
 Open `/closing-lines` for both teams’ median closing moneylines from PuckAPI,

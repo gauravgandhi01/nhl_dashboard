@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { formatTimestamp } from "./dates";
 import React, { useEffect, useState } from "react";
-import { sportsbookCode } from "./Moneylines";
+import { Sportsbook } from "./Sportsbook";
 import type { Source } from "./types";
 
 type CupTeam = {
@@ -105,7 +105,7 @@ const columns: Column[] = [
     value: (team) => (
       <span title={[team.odds_book, team.odds_updated_at && `Updated ${stamp(team.odds_updated_at)}`].filter(Boolean).join(" · ") || undefined}>
         {team.odds || "--"}
-        {team.odds && team.odds_book && <small className="muted"> {sportsbookCode(team.odds_bookmaker ?? undefined, team.odds_book)}</small>}
+        {team.odds && team.odds_book && <small className="muted"> <Sportsbook compact id={team.odds_bookmaker ?? undefined} name={team.odds_book} /></small>}
       </span>
     ),
     sortValue: (team) => team.odds_price,
@@ -188,7 +188,7 @@ export function StanleyCup() {
         <p className="confirmation warning">{error || data?.error}</p>
       )}
       <div className="cup-meta">
-        {data?.bookmaker && <span>{data.bookmaker}</span>}
+        {data?.bookmaker && <span><Sportsbook name={data.bookmaker} /></span>}
         <span>Updated {stamp(data?.odds_fetched_at || null)}</span>
         {data?.odds_status === "stale" && <span>Cached odds</span>}
       </div>

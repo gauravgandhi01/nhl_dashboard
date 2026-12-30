@@ -121,6 +121,9 @@ test("first-period model shows evidence and supports local goalie scenarios", as
     const priceRow = page.locator(".fp-card-footer .fp-price");
     await expect(projection.locator("span")).toHaveText(["2.00", "-146"]);
     await expect(priceRow).toContainText("FD 1P");
+    await expect(priceRow.getByRole("img", { name: "FanDuel" })).toBeVisible();
+    // Keep the two measurements on the same font metrics.
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const oddsBox = await priceRow.boundingBox();
     const projectionBox = await projection.boundingBox();
     expect(Math.abs(projectionBox!.y - oddsBox!.y)).toBeLessThanOrEqual(3);

@@ -1,3 +1,4 @@
+import { Sportsbook } from "./Sportsbook";
 import { useEffect, useState } from "react";
 import { formatDate, formatTimestamp } from "./dates";
 import { american } from "./PlayerProps";
@@ -78,7 +79,9 @@ export function BookMovement({ game }: { game: Game }) {
     <details className="puck-panel">
       <summary>
         Pregame movement ·{" "}
-        {books?.length ? books.map((b) => b.name).join(" · ") : "Sharp books"}
+        {books?.length ? books.map((b, i) => (
+          <span key={b.key}>{i > 0 && " · "}<Sportsbook id={b.key} name={b.name} /></span>
+        )) : "Sharp books"}
       </summary>
       {error && <p>Unable to update saved prices.</p>}
       {book ? (

@@ -1,3 +1,4 @@
+import { Sportsbook } from "./Sportsbook";
 import { formatTimestamp } from "./dates";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshButton } from "./RefreshButton";
@@ -174,7 +175,7 @@ export function MoneylineRows({
               <strong className={favorite === "away" ? "ml-favorite" : ""}>
                 {p.away == null ? "--" : american(p.away)}
                 {p.away != null && <small>
-                  {p.away_name || p.name}
+                  <Sportsbook id={p.away_bookmaker} name={p.away_name || p.name} />
                 </small>}
               </strong>
               <span>
@@ -183,7 +184,7 @@ export function MoneylineRows({
               <strong className={favorite === "home" ? "ml-favorite" : ""}>
                 {p.home == null ? "--" : american(p.home)}
                 {p.home != null && <small>
-                  {p.home_name || p.name}
+                  <Sportsbook id={p.home_bookmaker} name={p.home_name || p.name} />
                 </small>}
               </strong>
             </div>
@@ -200,19 +201,6 @@ export function MoneylineRows({
       )}
     </section>
   );
-}
-
-const bookCodes: Record<string, string> = {
-  betonlineag: "BO",
-  draftkings: "DK", fanatics: "FN", fanduel: "FD", kalshi: "KL",
-  novig: "NV", pinnacle: "PIN", prophetx: "PX", williamhill_us: "CZ",
-  betonline: "BO", caesars: "CZ", williamhill: "CZ",
-};
-export function sportsbookCode(key: string | undefined, name: string) {
-  const known = bookCodes[key || ""] || bookCodes[name.toLowerCase().replace(/[^a-z0-9]/g, "")];
-  if (known) return known;
-  const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").match(/[A-Za-z0-9]+/g) || [];
-  return (words.length > 1 ? words.map(word => word[0]).join("").slice(0, 2) : words[0]?.slice(0, 2) || "--").toUpperCase();
 }
 
 export function TeamMoneyline({
@@ -240,7 +228,7 @@ export function TeamMoneyline({
       title={compact ? `${game[side].abbrev} pregame moneyline` : `${game[side].abbrev} best moneyline at ${book || price.name}`}
     >
       <span>{american(value)}</span>
-      {!compact && <small title={book || price.name} aria-label={book || price.name}>{sportsbookCode(bookKey, book || price.name)}</small>}
+      {!compact && <small title={book || price.name} aria-label={book || price.name}><Sportsbook compact id={bookKey} name={book || price.name} /></small>}
     </span>
   );
 }
@@ -323,7 +311,7 @@ export function GameTotal({ game, odds, pregame = false }: {
     const effective = price[`${side}_effective`];
     return <span className="total-price" aria-label={`${label} at ${book}`} title={`${side === "over" ? "Over" : "Under"} ${price.total} at ${book}.${effective != null && Math.abs(effective - value) > .5 ? ` Estimated odds after fees: ${american(Math.round(effective))}.` : ""}`}>
       <span>{partial && (side === "over" ? "O " : "U ")}{american(value)}</span>
-      <small title={book}>{sportsbookCode(price[`${side}_bookmaker`], book)}</small>
+      <small title={book}><Sportsbook compact id={price[`${side}_bookmaker`]} name={book} /></small>
     </span>;
   };
   return <span className={`card-total${stale ? " total-stale" : ""}`} aria-label={`Game total ${price.total}`}>

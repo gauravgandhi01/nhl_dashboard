@@ -93,6 +93,7 @@ def main():
     args = parser.parse_args()
     if args.serve:
         import uvicorn
+        os.environ.setdefault('NHL_BETS_LOCAL', '1')
         if not args.no_watch_build and frontend_watcher_enabled():
             start_frontend_watcher()
         sock = socket.socket()

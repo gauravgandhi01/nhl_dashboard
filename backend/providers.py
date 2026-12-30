@@ -232,7 +232,7 @@ class Providers:
         self.raw_moneypuck = None
 
     async def nhl(self, path, ttl=600, *, store_body=True):
-        if path.startswith('score/') and ttl < 600:
+        if (path.startswith('score/') or path.endswith('/boxscore')) and ttl < 600:
             return await self.store.fetch(f'{WEB}/{path}', 'NHL', ttl, object_json,
                                           store_body=store_body, failure_ttl=ttl)
         return await self.store.fetch(f'{WEB}/{path}', 'NHL', ttl, object_json, store_body=store_body)
