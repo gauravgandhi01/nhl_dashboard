@@ -585,8 +585,8 @@ screen isn't run. Past dates show the original selections.
   with 15 equivalent games. Opponent and usage adjustments each contribute
   up to 1.5 percentage points. This heuristic has no established calibration.
   Picks need an estimated edge of at least three percentage points. Each
-  scan fills remaining slots in descending edge order, up to three per day
-  and one per player and game. Saved picks are never replaced.
+  scan saves qualifying picks in descending edge order, one per player and
+  game. There is no daily minimum or maximum. Saved picks are never replaced.
   The card shows the latest cached net price and its edge against the original
   estimate. Saved odds and grading use the original quote after fees. Pre-fee
   V1 Novig selections retain their raw snapshot and use the corrected fee

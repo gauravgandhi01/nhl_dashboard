@@ -49,7 +49,6 @@ export type Suggestions = {
   scanned: number;
   priced: number;
   ranks_ready: boolean;
-  limit: number;
   reason: "history" | "future" | "schedule" | null;
 };
 const pct = (n: number) => (100 * n).toFixed(1) + "%";
@@ -336,7 +335,8 @@ export function SuggestedProps({
             <CircleHelp size={13} /> How it works
           </summary>
           <p>
-            Opening or refreshing Suggested saves up to {report.limit} pregame picks per day, one per game.
+            Opening or refreshing Suggested saves qualifying pregame picks, one per game and player.
+            There’s no daily minimum or maximum.
             Prices must be under an hour old with at least three two-sided books on the same half line. No
             odds credits are spent by screening.
           </p>

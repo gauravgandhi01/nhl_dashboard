@@ -11,7 +11,6 @@ from .player_props import timestamp
 from .service import clock_seconds, today_et
 from .stats import number
 
-LIMIT = 3
 FIELDS = {'shots': 'sog', 'assists': 'assists', 'points': 'points', 'goals': 'goals'}
 FINAL = {'OFF', 'FINAL', 'OVER'}
 
@@ -103,7 +102,7 @@ def evaluate(rows, stat, point, side, group, defense):
 def screen(data, rosters, players, appearances, ranks, summary_at, now):
     day = data['date']
     ready = fresh(summary_at, now, 36 * 3600) and len(ranks) >= 30
-    report = dict(scanned=0, priced=0, ranks_ready=ready, limit=LIMIT, reason=None)
+    report = dict(scanned=0, priced=0, ranks_ready=ready, reason=None)
     if day != today_et():
         report['reason'] = 'history' if day < today_et() else 'future'
         return [], report
@@ -139,16 +138,16 @@ def screen(data, rosters, players, appearances, ranks, summary_at, now):
 
 
 def record(db, candidates, now):
-    # A single conditional insert also enforces the cap across simultaneous clients.
+    # Candidates arrive strongest first. Unique keys keep the first pick per game and player.
+    saved_at = datetime.fromtimestamp(now, timezone.utc).isoformat()
     with db:
         for pick in candidates:
             if (timestamp(pick['start']) or 0) <= now or not fresh(pick['quote']['updated_at'], now):
                 continue
             db.execute('''INSERT OR IGNORE INTO prop_suggestions(day, game_id, player_id, snapshot)
-                          SELECT ?,?,?,? WHERE (SELECT count(*) FROM prop_suggestions WHERE day=?) < ?''',
+                          VALUES (?,?,?,?)''',
                        (pick['day'], pick['game_id'], pick['player_id'],
-                        json.dumps(dict(pick, saved_at=datetime.fromtimestamp(now, timezone.utc).isoformat())),
-                        pick['day'], LIMIT))
+                        json.dumps(dict(pick, saved_at=saved_at))))
 
 
 def saved_pick(body):

@@ -82,7 +82,6 @@ for (const width of [390, 1280]) {
                 scanned: 90,
                 priced: 4,
                 ranks_ready: true,
-                limit: 3,
                 reason: day === date ? null : "history",
               }
             : undefined,

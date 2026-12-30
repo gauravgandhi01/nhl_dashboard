@@ -133,6 +133,10 @@ def test_forward_only_board_persists_across_visits_and_grades_on_a_later_day(tmp
     game.update(status='available', start=STAMP)
     assert not report()['picks']
     game['start'] = START
+    game['players']['1']['markets']['shots'][0]['point'] = 4.5
+    empty = report()
+    assert empty['scanned'] == 1 and not empty['picks']
+    game['players']['1']['markets']['shots'][0]['point'] = 2.5
     first, = report()['picks']
     assert first['games'] == 25 and first['hits'] == 25
     assert first['current']['price'] == 120 and first['result'] is None
@@ -146,10 +150,13 @@ def test_forward_only_board_persists_across_visits_and_grades_on_a_later_day(tmp
     assert report()['picks'][0]['actual'] == 3
     assert calls == [f'gamecenter/{GID}/boxscore']
 
+    # A busy slate can exceed three picks. Repeated scans and duplicate players still count once.
     others = [dict(first, game_id=GID+i, player_id=i) for i in range(1, 7)]
-    suggestions.record(db, others, NOW)
+    for _ in range(2):
+        suggestions.record(db, others, NOW)
     saved = [json.loads(row[0]) for row in db.execute('SELECT snapshot FROM prop_suggestions')]
-    assert len(saved) == suggestions.LIMIT and len({p['player_id'] for p in saved}) == len(saved)
+    assert len(saved) == 6
+    assert {p['player_id'] for p in saved} == set(range(1, 7))
     db.close()
 
 
