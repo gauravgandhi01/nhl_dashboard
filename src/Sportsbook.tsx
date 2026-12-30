@@ -22,6 +22,8 @@ const logos: Record<string, string> = {
   fanduel: "fanduel.png",
   kalshi: "kalshi.png",
   novig: "novig.jpeg",
+  pin: "pinnacle.webp",
+  pinnacle: "pinnacle.webp",
   prophetx: "prophetx.png",
   betrivers: "rivers.png",
   rivers: "rivers.png",
@@ -75,7 +77,13 @@ export function Sportsbook({
   const label = compact ? sportsbookCode(id, name) : name;
   if (!file || failed === file) return iconOnly ? null : <>{label}</>;
   return (
-    <span className="sportsbook" role="img" aria-label={name} title={name}>
+    <span
+      className="sportsbook"
+      data-logo={file}
+      role="img"
+      aria-label={name}
+      title={name}
+    >
       <span aria-hidden="true">{label}</span>
       <img
         src={new URL(`./sportsbooks/${file}`, import.meta.url).href}

@@ -281,6 +281,8 @@ test("Sportsbook logos fit the existing book label and fall back to sheet text",
     "FanDuel",
     "Kalshi",
     "Novig",
+    "Pinnacle",
+    "PIN",
     "ProphetX",
     "Rivers",
   ];

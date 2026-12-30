@@ -2870,7 +2870,20 @@ tr:hover td {
   color: var(--muted);
   font: 400 9px/1.15 var(--mono);
 }
-.sharp-moneylines > :nth-child(2) { font-size: 8px; }
+.sharp-moneylines > :nth-child(2) {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  font-size: 8px;
+}
+.sharp-moneylines > :nth-child(2)::before {
+  content: "";
+  flex: 0 0 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: url("./sportsbooks/pinnacle.webp") center / contain no-repeat;
+}
 .card-center-market .eyebrow {
   font-size: 8px;
 }
@@ -2978,4 +2991,12 @@ tr:hover td {
   height: 100%;
   object-fit: contain;
   border-radius: 2px;
+}
+/* Compensate for the padding inside the Pinnacle artwork without resizing rows. */
+.sharp-moneylines > :nth-child(2)::before,
+.sportsbook[data-logo="pinnacle.webp"] > img {
+  transform: scale(1.25);
+}
+.team-moneyline small:has(.sportsbook[data-logo="pinnacle.webp"]) {
+  overflow: visible;
 }
