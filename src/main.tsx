@@ -1623,7 +1623,9 @@ function App() {
         >
           MoneyPuck
         </a>
-        <span className="footer-right">All times Eastern</span>
+        <span className="footer-right">
+          Built by Gaurav Gandhi <span className="divider">/</span> All times Eastern
+        </span>
       </footer>
     </BrowserRouter>
   );

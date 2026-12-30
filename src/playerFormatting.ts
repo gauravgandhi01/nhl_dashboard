@@ -1,4 +1,5 @@
 import type { Stats } from "./types";
+import { peerRank } from "./peerRanks";
 
 type Window = "last5" | "last10" | "season";
 type Profile = { id: number; position: string; season_label: string; windows: Record<Window, Stats> };
@@ -43,9 +44,9 @@ export function cellFormat(p: Profile, window: Window, key: string, peers: Peers
   if (window === "season") {
     const values = peers.get(group(p, key)) || [];
     if (!values.length) return neutral;
-    const rank = (values.filter(v => v < value).length + values.filter(v => v === value).length / 2) / values.length;
+    const { percentile: rank, className } = peerRank(values, value);
     return {
-      className: rank >= .9 ? "form-up form-strong" : rank >= .75 ? "form-up" : rank <= .1 ? "form-down form-strong" : rank <= .25 ? "form-down" : "",
+      className,
       title: `${Math.round(rank * 100)}th percentile among ${values.length} ${peerLabel} ${p.position === "D" ? "defensemen" : "forwards"} with recorded ${advanced.has(key) ? "MoneyPuck " : ""}GP; higher value, not overall player quality`,
     };
   }
@@ -97,12 +98,9 @@ export function goalieCellFormat(p: GoalieProfile, window: Window, key: string, 
   if (window === "season") {
     const values = peers.get(goalieGroup(p, key)) || [];
     if (values.length < 5) return neutral;
-    const better = lower
-      ? values.filter((v) => v > value).length
-      : values.filter((v) => v < value).length;
-    const rank = (better + values.filter((v) => v === value).length / 2) / values.length;
+    const { percentile: rank, className } = peerRank(values, value, lower);
     return {
-      className: rank >= .9 ? "form-up form-strong" : rank >= .75 ? "form-up" : rank <= .1 ? "form-down form-strong" : rank <= .25 ? "form-down" : "",
+      className,
       title: `${Math.round(rank * 100)}th percentile among ${values.length} goalies with 5+ ${goalieAdvanced.has(key) ? "MoneyPuck " : ""}GP; ${lower ? "lower" : "higher"} value, not overall player quality`,
     };
   }

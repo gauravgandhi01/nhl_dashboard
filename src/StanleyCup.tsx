@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { formatTimestamp } from "./dates";
 import React, { useEffect, useState } from "react";
 import { Sportsbook } from "./Sportsbook";
+import { peerRank } from "./peerRanks";
 import type { Source } from "./types";
 
 type CupTeam = {
@@ -112,6 +113,24 @@ const columns: Column[] = [
   },
 ];
 
+const rankedStats = new Set<SortKey>([
+  "points", "gf_per_game", "ga_per_game", "sf_per_game", "sa_per_game",
+  "power_play_pct", "penalty_kill_pct", "xgf_pct",
+]);
+
+function teamCell(team: CupTeam, column: Column, values?: number[]) {
+  const value = column.sortValue(team);
+  if (!values?.length || !team.games_played || typeof value !== "number" || !Number.isFinite(value)) {
+    return { className: column.align };
+  }
+  const { className, rank, tied } = peerRank(values, value, column.lowerBetter);
+  const direction = column.lowerBetter ? "Lower is better" : "Higher is better";
+  return {
+    className,
+    title: `${column.label} · ${tied ? "Tied " : ""}#${rank} of ${values.length} teams · ${direction}`,
+  };
+}
+
 function TeamLogo({ team }: { team: CupTeam }) {
   const [failed, setFailed] = useState(false);
   if (failed || !team.logo) return <span className="cup-logo fallback">{team.abbrev}</span>;
@@ -154,7 +173,16 @@ export function StanleyCup() {
     void load();
   }, []);
 
-  const sortedTeams = [...(data?.teams || [])].sort((a, b) => {
+  const teams = data?.teams || [];
+  const peers = new Map<SortKey, number[]>();
+  for (const column of columns) {
+    if (!rankedStats.has(column.key)) continue;
+    peers.set(column.key, teams.flatMap((team) => {
+      const value = column.sortValue(team);
+      return team.games_played && typeof value === "number" && Number.isFinite(value) ? [value] : [];
+    }));
+  }
+  const sortedTeams = [...teams].sort((a, b) => {
     const column = columns.find((c) => c.key === sort.key) || columns[0];
     const av = column.sortValue(a);
     const bv = column.sortValue(b);
@@ -188,6 +216,11 @@ export function StanleyCup() {
         <p className="confirmation warning">{error || data?.error}</p>
       )}
       <div className="cup-meta">
+        <span className="cup-legend">
+          <span>Top 25%</span>
+          <span>Bottom 25%</span>
+          <span>Deeper shade for top and bottom 10%</span>
+        </span>
         {data?.bookmaker && <span><Sportsbook name={data.bookmaker} /></span>}
         <span>Updated {stamp(data?.odds_fetched_at || null)}</span>
         {data?.odds_status === "stale" && <span>Cached odds</span>}
@@ -230,7 +263,7 @@ export function StanleyCup() {
               sortedTeams.map((team) => (
                 <tr key={team.abbrev}>
                   {columns.map((column) => (
-                    <td key={column.key} className={column.align === "left" ? "left" : undefined}>
+                    <td key={column.key} {...teamCell(team, column, peers.get(column.key))}>
                       {column.value(team)}
                     </td>
                   ))}
