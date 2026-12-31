@@ -1,5 +1,6 @@
 import { bestQuote, propLines, propPrice, type PropLine, type Quote } from "./PlayerProps";
 import { countWindow, type AppearanceLog, statLine } from "./lineCounts";
+import model from "../config/prop_model.json" with { type: "json" };
 
 export const minimumOdds = -1500;
 export const markets = { shots: "Shots on goal", points: "Points", scorer: "Goals", assists: "Assists" };
@@ -30,6 +31,7 @@ type Skater = {
   name: string;
   position?: string;
   log?: AppearanceLog;
+  ice_time?: { recent: number; baseline: number } | null;
   log_at: string | null;
   needs_log: boolean;
 };
@@ -116,13 +118,60 @@ function consensus(offers: ReturnType<typeof comparison>) {
   const fresh = pairs.filter((p) => !p.stale);
   const values = (fresh.length ? fresh : pairs).map((p) => p.value).sort((a, b) => a - b);
   const n = values.length;
-  return { value: n ? (values[Math.floor(n / 2)] + values[Math.floor((n - 1) / 2)]) / 2 : null, n };
+  return { value: n ? (values[Math.floor(n / 2)] + values[Math.floor((n - 1) / 2)]) / 2 : null, n,
+    stale: n > 0 && !fresh.length };
 }
 
 function hitRate(values: (number | null)[] | undefined, point: number, side: Side, limit: number | null) {
   const c = countWindow(values, point, limit);
   const n = c ? c.over + c.under : 0;
   return { hits: c?.[side] || 0, n, push: c?.push || 0, rate: c && n ? (c[side] * 100) / n : null };
+}
+
+// All contributions are percentage points. Use the same market prior and disjoint
+// windows as Suggested, but keep partial evidence instead of screening rows out.
+function scoreLine(
+  player: Skater, game: BoardGame, side: Side, quote: Quote,
+  defense: BoardData["ranks"][string]["shots"] | undefined,
+  fair: ReturnType<typeof consensus>, last10: ReturnType<typeof hitRate>, season: ReturnType<typeof hitRate>,
+) {
+  if (!season.n && fair.value == null) return null;
+  const breakEven = implied(quote.effective_price ?? quote.price);
+  const anchor = fair.value ?? breakEven;
+  const price = anchor - breakEven;
+  const adjustment = (hits: number, n: number, weight: number) =>
+    weight * (100 * hits - n * anchor) / (n + model.priorGames);
+  const earlier = adjustment(season.hits - last10.hits, season.n - last10.n, model.earlierWeight);
+  const form = adjustment(last10.hits, last10.n, model.recentWeight);
+  const direction = side === "over" ? 1 : -1;
+  const matchup = defense?.rank && defense.eligible >= 30
+    ? 100 * model.matchupWeight * direction * (1 - 2 * (defense.rank - 0.5) / defense.eligible)
+    : null;
+  const ice = player.ice_time;
+  const usage = ice && ice.baseline > 0
+    ? 100 * model.usageWeight * direction *
+      Math.max(-model.usageCap, Math.min(model.usageCap, ice.recent / ice.baseline - 1))
+    : null;
+
+  // Thin markets, short logs and stale prices get less influence in either direction.
+  const limits: string[] = [];
+  let weight = 1;
+  function limit(reason: string, cap: number) {
+    limits.push(reason);
+    weight = Math.min(weight, cap);
+  }
+  if (fair.n < 3) limit(fair.n ? "Few paired books" : "No paired books", 0.4 + 0.2 * fair.n);
+  if (season.n < 20) limit("Under 20 decisions", 0.5 + season.n / 40);
+  if (matchup == null) limit("Rank unavailable", 0.8);
+  if (usage == null) limit("Ice time unavailable", 0.8);
+  if (game.eligible && player.needs_log) limit("Check log", 0.6);
+  if (quote.stale_at_capture || fair.stale || (game.eligible && game.status === "stale"))
+    limit("Older odds", 0.5);
+  if (quote.bet_limit === 0) limit("No liquidity", 0.4);
+  if (price > 7) limit("Outlying price", 0.5);
+  const edge = price + earlier + form + (matchup ?? 0) + (usage ?? 0);
+  const value = Math.round(Math.max(0, Math.min(100, 50 + 5 * weight * edge)));
+  return { value, price, earlier, form, matchup, usage, weight, limits, breakEven };
 }
 
 export function buildRows(data: BoardData, market: Market, side: Side, book: string) {
@@ -184,6 +233,9 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
             allLines.find((l) => threshold(l) === point)!,
             side,
           );
+          const fair = consensus(offers);
+          const last10 = hitRate(values, point, side, 10);
+          const season = hitRate(values, point, side, null);
           return {
             id: [game.game_id, pid, market, point].join("-"),
             game,
@@ -201,13 +253,14 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
             quote,
             change,
             offers,
-            fair: consensus(offers),
+            fair,
+            score: scoreLine(player, game, side, quote, defense, fair, last10, season),
             over: quoteFor(line, "over"),
             under: quoteFor(line, "under"),
             implied: price,
             last5: hitRate(values, point, side, 5),
-            last10: hitRate(values, point, side, 10),
-            season: hitRate(values, point, side, null),
+            last10,
+            season,
           };
         });
     }),

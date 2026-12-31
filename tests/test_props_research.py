@@ -99,6 +99,7 @@ def test_board_uses_saved_data_and_refreshes_only_requested_nhl_logs(tmp_path, m
         store.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
         data = await board(service, DATE)
         skater = data['players']['18']
+        assert skater['ice_time'] is None
         assert skater['log']['shots'] == [4] and skater['log']['home'] == [False]
         assert skater['log']['shot_attempts'] == [None]
         assert skater['position'] == 'C' and skater['needs_log']
@@ -143,8 +144,9 @@ def test_attempts_follow_last_ten_nhl_appearances_by_player_and_game(tmp_path, m
         save(store, GAME, -115, time.time())
         game = {'id': GAME, 'gameState': 'OFF', 'homeTeam': {'abbrev': 'BOS', 'id': 6},
                 'awayTeam': {'abbrev': 'MTL', 'id': 8}}
-        logs = [{'gameId': GAME - i, 'gameDate': f'2026-11-{28 - i}', 'toi': '17:01', 'shots': i % 3}
-                for i in reversed(range(12))]
+        logs = [{'gameId': GAME - i, 'gameDate': f'2026-11-{28 - i:02d}', 'shots': i % 3,
+                 'toi': '30:00' if i == 0 or i > 20 else '18:02' if i <= 5 else '17:01'}
+                for i in reversed(range(22))]
         for path, payload in [('score/' + DATE, {'games': [game]}),
                               ('player/18/game-log/20262027/2', {'gameLog': logs})]:
             url = WEB + '/' + path
@@ -160,7 +162,8 @@ def test_attempts_follow_last_ten_nhl_appearances_by_player_and_game(tmp_path, m
         ], 'playerId')
         result = await board(service, DATE)
         log = result['players']['18']['log']
-        assert log['shots'] == [i % 3 for i in range(1, 12)]
+        assert log['shots'] == [i % 3 for i in range(1, 22)]
+        assert result['players']['18']['ice_time'] == {'recent': 1082, 'baseline': 1021}
         assert log['shot_attempts'] == [7, None, 0, None, None, None, None, None, None, 5]
         await store.close()
     asyncio.run(run())

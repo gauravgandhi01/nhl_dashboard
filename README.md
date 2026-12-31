@@ -563,6 +563,27 @@ in the current season.
   existing JSON snapshots remain readable. Season cleanup removes both tables’
   older rows. No additional polling or scheduled work is required.
 
+### Board scores
+
+Sort by **Score** or set a minimum score to compare the selected side at the
+displayed book or best price. Expand a row to see how many points came from
+price, earlier appearances, the last ten, opponent rank and ice time. Scoring
+uses saved data and never records a paper pick.
+
+The scale runs from 0 to 100. It starts at 50 for break-even after fees and
+adds five points per percentage point of estimated edge. The weights in
+`config/prop_model.json` also drive Suggested. The board admits both favorable
+and unfavorable matchups and usage changes, plus alternate and integer lines.
+Pushes and missing stats are excluded from their own windows. A score of 65
+at full weight corresponds to about three percentage points of estimated edge.
+The score is a ranking, not a win probability or a guarantee of selection.
+
+An asterisk indicates reduced weight. Thin markets, limited history, missing
+context, older data, zero reported liquidity or an outlying price pull the
+score toward 50. The strongest reduction applies once. Without paired books,
+the selected net price anchors the estimate and contributes zero price points.
+A dash means neither a paired market nor any prior decisions were available.
+
 ### Suggested props
 
 Open **Props → Suggested** on game day (`/props?view=suggested`). Opening

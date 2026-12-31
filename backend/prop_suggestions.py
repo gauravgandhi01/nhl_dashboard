@@ -4,6 +4,7 @@ import json
 import time
 from collections import defaultdict
 from datetime import date, datetime, timezone
+from pathlib import Path
 from statistics import mean, median
 
 from .odds_fees import american_to_decimal, effective_american
@@ -13,6 +14,15 @@ from .stats import number
 
 FIELDS = {'shots': 'sog', 'assists': 'assists', 'points': 'points', 'goals': 'goals'}
 FINAL = {'OFF', 'FINAL', 'OVER'}
+MODEL = json.loads((Path(__file__).resolve().parents[1] / 'config' / 'prop_model.json').read_text())
+
+
+def ice_time(rows):
+    """Average seconds per appearance, newest five vs the preceding fifteen."""
+    toi = [clock_seconds(r.get('toi')) for r in rows[:20]]
+    if len(toi) != 20 or not all(toi):
+        return None
+    return {'recent': mean(toi[:5]), 'baseline': mean(toi[5:])}
 
 
 def fresh(stamp, now, seconds=3600):
@@ -62,10 +72,10 @@ def evaluate(rows, stat, point, side, group, defense):
     matchup = direction * (1 - 2 * (rank - .5) / size)
     if matchup < .25:  # most allowed first, so high ranks support unders
         return
-    toi = [clock_seconds(r.get('toi')) for r in rows[:20]]
-    if not all(toi):
+    ice = ice_time(rows)
+    if not ice:
         return
-    recent, baseline = mean(toi[:5]), mean(toi[5:])
+    recent, baseline = ice['recent'], ice['baseline']
     usage = direction * (recent / baseline - 1)
     if recent < 12 * 60 or usage < -.05:
         return
@@ -87,9 +97,11 @@ def evaluate(rows, stat, point, side, group, defense):
     if last10 / 10 < threshold + .08 or season / len(hits) < threshold + .03:
         return
     # Disjoint windows prevent recent games from being counted twice. Shrink short samples.
-    previous = (season - last10 + 15 * fair) / (len(hits) - 10 + 15)
-    form = (last10 + 15 * fair) / 25
-    estimate = .65 * fair + .20 * previous + .15 * form + .015 * matchup + .10 * min(.15, usage)
+    prior = MODEL['priorGames']
+    previous = (season - last10 + prior * fair) / (len(hits) - 10 + prior)
+    form = (last10 + prior * fair) / (10 + prior)
+    estimate = (fair + MODEL['earlierWeight'] * (previous - fair) + MODEL['recentWeight'] * (form - fair)
+                + MODEL['matchupWeight'] * matchup + MODEL['usageWeight'] * min(MODEL['usageCap'], usage))
     edge = estimate - threshold
     if edge < .03:
         return

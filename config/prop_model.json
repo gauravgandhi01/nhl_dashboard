@@ -1,0 +1,8 @@
+{
+  "earlierWeight": 0.2,
+  "recentWeight": 0.15,
+  "priorGames": 15,
+  "matchupWeight": 0.015,
+  "usageWeight": 0.1,
+  "usageCap": 0.15
+}

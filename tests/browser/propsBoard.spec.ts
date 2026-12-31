@@ -121,6 +121,78 @@ test("Novig liquidity follows the displayed prop side without another odds reque
   expect(requests).toBe(1);
 });
 
+function scoredBoard() {
+  const data = fixture();
+  data.players[18].log!.shots = [3,3,3,3,3,3,3,1,1,1, 3,3,3,3,3,3,1,1,1,1];
+  data.players[18].ice_time = { recent: 1100, baseline: 1000 };
+  data.ranks[2] = { shots: {rank: 1, eligible: 32}, goals: {rank: 32, eligible: 32} };
+  data.games[123].frames.at(-1)!.prices[18].shots[0][2] = [
+    ["fd", "over", -110, -110, false], ["fd", "under", -110, -110, false],
+    ["a", "over", -110, -110, false], ["a", "under", -110, -110, false],
+    ["b", "over", -110, -110, false], ["b", "under", -110, -110, false],
+    ["novig", "over", 125, 110, false],
+  ];
+  return data;
+}
+
+test("score uses net selected price, independent consensus, disjoint samples and side-aware usage", () => {
+  const data = scoredBoard();
+  const [best, alternate] = buildRows(data, "shots", "over", "");
+  expect(best.score).toMatchObject({ value: 84, weight: 1, limits: [] });
+  expect(best.score!.breakEven).toBeCloseTo(implied(110));
+  expect(best.score!.form).toBeCloseTo(1.2);
+  expect(best.score!.earlier).toBeCloseTo(0.8);
+  expect(best.score!.usage).toBeCloseTo(1);
+  expect(best.score!.matchup).toBeCloseTo(1.453125);
+  const [book] = buildRows(data, "shots", "over", "fd");
+  expect(book.fair).toEqual(best.fair);
+  expect(book.score!.value).toBe(60);
+  const [under] = buildRows(data, "shots", "under", "fd");
+  expect(under.score!.value).toBe(16);
+  expect(under.score!.usage).toBeCloseTo(-1);
+  expect(under.score!.matchup).toBeCloseTo(-best.score!.matchup!);
+  expect(alternate.score).toMatchObject({price: 0, weight: 0.4});
+  expect(buildRows(data, "scorer", "over", "")[0].score!.matchup).toBeLessThan(0);
+  data.games[123].status = "stale";
+  expect(buildRows(data, "shots", "over", "")[0].score!.weight).toBe(0.5);
+  delete data.players[18].log;
+  delete data.players[18].ice_time;
+  const [thin, empty] = buildRows(data, "shots", "over", "");
+  expect(thin.score!.form).toBe(0);
+  expect(thin.score!.usage).toBeNull();
+  expect(empty.score).toBeNull();
+});
+
+test("score controls stay local and keep the score in the hit-rate row on mobile", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("**/api/**", route => {
+    requests.push(route.request().method() + " " + new URL(route.request().url()).pathname);
+    return route.fulfill({json: scoredBoard()});
+  });
+  await page.goto("/props?date=" + date);
+  await page.getByLabel("Line", {exact: true}).selectOption("all");
+  const score = page.getByRole("button", {name: "Score", exact: true});
+  await score.click();
+  const cells = page.locator(".pb-row .pb-score");
+  await expect(cells.first()).toHaveText("84");
+  await score.click();
+  await expect(cells.first()).toHaveAttribute("title", /No paired books/);
+  await page.getByLabel("Minimum score").selectOption("70");
+  await expect(cells).toHaveCount(1);
+  await cells.click();
+  await expect(page.locator(".pb-score-detail")).toContainText("18:20 vs 16:40");
+  await page.getByLabel("Sportsbook").selectOption("fd");
+  await expect(cells).toHaveCount(0);
+  await page.getByRole("button", {name: "Reset filters"}).click();
+  await expect(cells).toHaveCount(1);
+  await expect(page.getByLabel("Minimum score")).toHaveValue("");
+  await page.setViewportSize({width: 375, height: 850});
+  await page.getByLabel("Sort props").selectOption("score");
+  const top = (label: string) => page.locator(`.pb-row [data-label="${label}"]`).evaluate(el => el.getBoundingClientRect().top);
+  expect(await top("Score")).toBe(await top("Season"));
+  expect(requests).toEqual(["GET /api/props"]);
+});
+
 test("movement stays on the same side, line and selected book", () => {
   const data = fixture();
   const [shots, alt] = buildRows(data, "shots", "over", "");
@@ -195,7 +267,7 @@ for (const width of [1440, 375]) {
     );
     const row = page.locator(".pb-row").first();
     await expect(row).toContainText("+6.9 pp");
-    await expect(row.locator("td")).toHaveCount(11);
+    await expect(row.locator("td")).toHaveCount(12);
     const probabilities = row.locator(".pb-probabilities");
     await expect(probabilities.locator("span")).toHaveText("54.5%");
     await expect(probabilities.locator("small")).toHaveText("51.0%");
@@ -213,7 +285,7 @@ for (const width of [1440, 375]) {
       await expect(probabilities).toHaveAttribute("data-label", "Implied / No-vig");
     }
     await row.click();
-    await expect(page.locator(".pb-open td")).toHaveAttribute("colspan", "11");
+    await expect(page.locator(".pb-open td")).toHaveAttribute("colspan", "12");
     const log = page.locator(".pb-log");
     await expect(log.locator("b")).toHaveText(["4", "2", "0", "3", "3", "–"]);
     await expect(log.locator("b + .pb-attempts")).toHaveText(["9", "3", "0", "–", "8", "4"]);

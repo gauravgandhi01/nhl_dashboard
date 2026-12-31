@@ -54,6 +54,7 @@ const columns = {
   last5: "L5",
   last10: "L10",
   season: "Season",
+  score: "Score",
 };
 type Sort = keyof typeof columns;
 const tableColumns = (Object.keys(columns) as Sort[]).filter((key) => key !== "fair");
@@ -74,6 +75,8 @@ function value(row: BoardRow, sort: Sort) {
       return row.defense?.rank;
     case "fair":
       return row.fair.value;
+    case "score":
+      return row.score?.value;
     default:
       return row[sort];
   }
@@ -179,6 +182,57 @@ function Trend({ row, compact = false }: { row: BoardRow; compact?: boolean }) {
     </svg>
   );
 }
+function ScoreBadge({ row }: { row: BoardRow }) {
+  const { score } = row;
+  if (!score) return <span title="No paired price or prior decisions">—</span>;
+  const { value, limits } = score;
+  const band = value >= 65 ? "high" : value >= 55 ? "positive" : value <= 35 ? "low" : value <= 45 ? "negative" : "neutral";
+  const label = [`${row.side} ${row.point} · ${value}/100`, "50 is break-even", ...limits, "Expand for breakdown"];
+  return (
+    <span className={"pb-score " + band} title={label.join(" · ")}>
+      {value}{limits.length > 0 && <sup>*</sup>}
+    </span>
+  );
+}
+
+function ScoreDetail({ row }: { row: BoardRow }) {
+  const { score, player, season, last10 } = row;
+  if (!score) return <p className="pb-no-score">Score unavailable without a paired price or prior decisions.</p>;
+  const clock = (seconds: number) =>
+    Math.floor(Math.round(seconds) / 60) + ":" + String(Math.round(seconds) % 60).padStart(2, "0");
+  const ice = player.ice_time;
+  const factors: [string, number | null, string][] = [
+    ["Price", row.fair.n ? score.price : null, pct(score.breakEven) + " to break even"],
+    ["Earlier games", season.n > last10.n ? score.earlier : null,
+      (season.hits - last10.hits) + "/" + (season.n - last10.n) + " hits"],
+    ["Last 10", last10.n ? score.form : null, last10.hits + "/" + last10.n + " hits"],
+    ["Matchup", score.matchup, row.opponent + (row.defense?.rank ? " #" + row.defense.rank : "")],
+    ["Ice time", score.usage, ice ? clock(ice.recent) + " vs " + clock(ice.baseline) : "L5 vs prior 15"],
+  ];
+  return (
+    <div className="pb-score-detail">
+      <div>
+        <strong>Score · {score.value}/100</strong>
+        <small>{row.side} {row.point} · 50 base</small>
+      </div>
+      {factors.map(([name, value, detail]) => {
+        const points = value == null ? null : Math.round(value * score.weight * 50) / 10;
+        return (
+          <div key={name}>
+            {name} <b className={!points ? "" : points > 0 ? "positive" : "negative"}>
+              {points == null ? "—" : (points > 0 ? "+" : "") + points.toFixed(1)}
+            </b>
+            <small>{detail}</small>
+          </div>
+        );
+      })}
+      {score.limits.length > 0 && (
+        <small>* Adjustments at {Math.round(score.weight * 100)}% strength · {score.limits.join(" · ")}</small>
+      )}
+    </div>
+  );
+}
+
 function Detail({ row, date }: { row: BoardRow; date: string }) {
   const log = gameLogRows(row.player.log, row.market, row.point);
   const obs = row.observations;
@@ -428,6 +482,7 @@ function Board({ date }: { date: string }) {
   const [line, setLine] = useState("main");
   const [position, setPosition] = useState("");
   const [rate, setRate] = useState("");
+  const [minScore, setMinScore] = useState("");
   const [price, setPrice] = useState("");
   const [scope, setScope] = useState("");
   const [sort, setSort] = useState<Sort>("last10");
@@ -443,6 +498,7 @@ function Board({ date }: { date: string }) {
     setLine("main");
     setPosition("");
     setRate("");
+    setMinScore("");
     setPrice("");
     setScope("");
     setSaved(false);
@@ -495,6 +551,7 @@ function Board({ date }: { date: string }) {
               ? !r.game.eligible
               : !!r.change || (r.main && r.point !== r.firstPoint))) &&
         (!rate || (r.last10.rate ?? -1) >= Number(rate)) &&
+        (!minScore || (r.score?.value ?? -1) >= Number(minScore)) &&
         (!price || propPrice(r.quote) >= Number(price)) &&
         (!query || normalized([r.player.name, r.player.team, r.opponent].join(" ")).includes(query)),
     )
@@ -502,7 +559,7 @@ function Board({ date }: { date: string }) {
   const [limit, setLimit] = useState(60);
   useEffect(
     () => setLimit(60),
-    [market, side, book, line, game, search, position, rate, price, scope, saved, sort, asc],
+    [market, side, book, line, game, search, position, rate, minScore, price, scope, saved, sort, asc],
   );
   const latest = selected
     .map((g) => g.retrieved_at)
@@ -668,8 +725,8 @@ function Board({ date }: { date: string }) {
             onClick={() => setMoreFilters(!moreFilters)}
           >
             {moreFilters ? "Fewer filters" : "More filters"}
-            {[rate, price, position, scope].some(Boolean)
-              ? " · " + [rate, price, position, scope].filter(Boolean).length
+            {[rate, minScore, price, position, scope].some(Boolean)
+              ? " · " + [rate, minScore, price, position, scope].filter(Boolean).length
               : ""}{" "}
             <ChevronDown size={12} />
           </button>
@@ -701,6 +758,12 @@ function Board({ date }: { date: string }) {
             <option value="locked">Locked</option>
             <option value="moved">Movers</option>
           </select>
+          <select aria-label="Minimum score" value={minScore} onChange={(e) => setMinScore(e.target.value)}>
+            <option value="">All scores</option>
+            {[50, 55, 60, 65, 70, 75, 80, 90].map((n) => (
+              <option key={n} value={n}>Score ≥ {n}</option>
+            ))}
+          </select>
         </div>
       </div>
       <div className="pb-summary">
@@ -709,6 +772,13 @@ function Board({ date }: { date: string }) {
         </span>
         <details>
           <summary>How to read this board</summary>
+          <p>
+            Score ranks the selected side and price from 0 to 100. A 50 means break-even after fees.
+            Each percentage point of estimated edge adds five points. Expand a row for the price,
+            form, opponent and ice-time contributions. An asterisk marks reduced weight for limited
+            or older data. With no paired books, the price sets the baseline and earns no points.
+            Scores are a ranking aid. Suggested applies additional checks before saving a pick.
+          </p>
           <p>
             Hit rates count regular-season appearances before {data?.cutoff || date}. Pushes and missing
             values are excluded. Small samples keep their actual size. These are historical results, not
@@ -860,10 +930,12 @@ function Board({ date }: { date: string }) {
                         <Hits hit={row[k]} />
                       </td>
                     ))}
+                    <td data-label="Score"><ScoreBadge row={row} /></td>
                   </tr>
                   {open && (
                     <tr className="pb-open">
                       <td colSpan={tableColumns.length}>
+                        <ScoreDetail row={row} />
                         <Detail row={row} date={date} />
                       </td>
                     </tr>

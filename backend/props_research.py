@@ -6,7 +6,7 @@ from collections import defaultdict
 from .player_props import VERSION, timestamp, encode_game
 from .odds_config import movement_bookmakers
 from .prop_history import history, meets_minimum, price_frame
-from .prop_suggestions import track
+from .prop_suggestions import ice_time, track
 from .providers import WEB, object_json
 from .service import appearance_series, average, skater_appearances, today_et
 from .stats import league_ranks, number, season_for_date
@@ -93,6 +93,7 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
                 appearances[pid] = games
             else:
                 player['log'] = appearance_series(games)
+                player['ice_time'] = ice_time(games)
             if pid in shot_players:
                 recent_games[pid] = [str(game['gameId']) for game in games[:10]]
         player['log_at'] = feed.retrieved_at
