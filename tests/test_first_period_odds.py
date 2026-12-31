@@ -12,6 +12,68 @@ from backend.first_period_odds import FirstPeriodOdds, event_game, market_price
 from backend.odds_config import configured_bookmakers
 
 
+def test_startup_loads_today_once_and_first_read_waits_for_prices(tmp_path, monkeypatch):
+    from backend.app import app, first_period_odds, lifespan, today_et
+
+    monkeypatch.setenv('NHL_DASHBOARD_DB', str(tmp_path / 'dashboard.sqlite3'))
+    monkeypatch.delenv('NHL_FIRST_PERIOD_ODDS_ON_STARTUP')
+    monkeypatch.delenv('NHL_AUTOMATIC_ODDS_REFRESH_ENABLED')
+    monkeypatch.setattr(odds_client_module, 'odds_api_keys', lambda: ['TEST_KEY'])
+    day = today_et()
+    calls = []
+
+    async def schedule(self, path, ttl):
+        assert path == f'score/{day}'
+        return Feed({'games': [game()]}, 'NHL', 'schedule')
+
+    async def request(self, path, params=None):
+        calls.append(path)
+        if path == '/events':
+            await asyncio.sleep(0)
+            return [event()]
+        assert params['markets'] == 'totals_p1'
+        return {**event(), **market()}
+
+    monkeypatch.setattr('backend.app.Providers.nhl', schedule)
+    monkeypatch.setattr(odds_client_module.OddsClient, 'request', request)
+
+    async def scenario():
+        async with lifespan(app):
+            assert app.state.automatic_odds_refresh is None
+            await asyncio.sleep(0)
+            assert calls == ['/events']
+            assert (await first_period_odds())['prices']['2026020001']['total'] == 1.5
+        async with lifespan(app):
+            assert (await first_period_odds())['status'] == 'available'
+            assert calls == ['/events', '/events/abc123/odds']
+            db = app.state.dashboard.p.store.db
+            db.execute('UPDATE first_period_odds SET fetched=fetched-3601, attempted=attempted-3601')
+            db.commit()
+        async with lifespan(app):
+            assert (await first_period_odds())['status'] == 'available'
+            assert calls == ['/events', '/events/abc123/odds'] * 2
+
+    asyncio.run(scenario())
+
+
+def test_startup_skips_first_period_without_keys_or_when_disabled(tmp_path, monkeypatch):
+    from backend.app import app, lifespan
+
+    monkeypatch.setenv('NHL_DASHBOARD_DB', str(tmp_path / 'dashboard.sqlite3'))
+
+    async def scenario():
+        monkeypatch.setattr(odds_client_module, 'odds_api_keys', lambda: ['TEST_KEY'])
+        monkeypatch.setenv('NHL_FIRST_PERIOD_ODDS_ON_STARTUP', 'false')
+        async with lifespan(app):
+            assert app.state.startup_first_period_odds is None
+        monkeypatch.setattr(odds_client_module, 'odds_api_keys', lambda: [])
+        monkeypatch.delenv('NHL_FIRST_PERIOD_ODDS_ON_STARTUP')
+        async with lifespan(app):
+            assert app.state.startup_first_period_odds is None
+
+    asyncio.run(scenario())
+
+
 def event():
     return {'id':'abc123','commence_time':(datetime.now(timezone.utc)+timedelta(days=1)).isoformat(),
             'away_team':'Chicago Blackhawks','home_team':'Florida Panthers'}

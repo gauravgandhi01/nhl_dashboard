@@ -1,6 +1,7 @@
 """Credential-safe transport and shared quota guard for optional odds feeds."""
 import asyncio
 import calendar
+from contextvars import ContextVar
 import hashlib
 import math
 from datetime import datetime, timezone
@@ -10,6 +11,12 @@ import time
 from pathlib import Path
 
 import httpx
+
+from . import odds_archive
+from .odds_memory import MemoryGuard
+
+# Request-local so concurrent admin calls never inherit the scheduler's budget.
+spending = ContextVar('odds_spending', default='manual')
 
 API_ROOT = 'https://api.the-odds-api.com/v4'
 BASE = API_ROOT + '/sports/icehockey_nhl'
@@ -116,6 +123,11 @@ class OddsClient:
         self.exhausted_until = 0
         self.usage = {}
         self.key_index = 0
+        self.plan = {}
+        self.memory = MemoryGuard()
+        self.last_sync = None
+        self.read_lock = asyncio.Lock()
+        odds_archive.initialize(store.db)
         self.store.db.executescript("""
             CREATE TABLE IF NOT EXISTS odds_key_budgets (
                 key_id TEXT, month TEXT, remaining INTEGER, used INTEGER,
@@ -152,17 +164,31 @@ class OddsClient:
         if rows and all(r and r[0] is not None for r in rows.values()):
             remaining = sum(r[0] for r in rows.values() if not r[4])
             limit = min(limit, int((remaining + spent) * .9 / (days - now.day + 1)))
+        if self.plan.get('utc_day') == now.date().isoformat():
+            limit = self.plan['limit']
         override = os.environ.get('NHL_ODDS_DAILY_BUDGET')
         if override is not None:
             limit = max(0, int(override))
         return limit, spent
+
+    def accounting(self, month):
+        feeds, buckets = {}, {'routine': 0, 'news': 0, 'manual': 0}
+        for feed, bucket, cost in self.store.db.execute("""
+                SELECT c.feed,c.bucket,sum(u.cost) FROM odds_usage u JOIN odds_charges c ON c.usage_id=u.id
+                WHERE u.month=? GROUP BY c.feed,c.bucket""", (month,)):
+            feeds[feed] = feeds.get(feed, 0) + cost
+            buckets[bucket] += cost
+        return feeds, buckets
 
     def status(self):
         keys = odds_api_keys()
         month, _ = self.period()
         rows = self.budgets(keys)
         limit, spent = self.daily_budget(keys)
+        feeds, buckets = self.accounting(month)
         return {'month': month, 'key_count': len(keys),
+                'plan': self.plan, 'memory': self.memory.report(), 'feeds': feeds, 'buckets': buckets,
+                'provider_used': sum(r[1] or 0 for r in rows.values() if r and not r[4]),
                 'known_keys': sum(r is not None and r[0] is not None for r in rows.values()),
                 'remaining': sum(r[0] for r in rows.values() if r and r[0] is not None and not r[4]),
                 'daily_budget': limit, 'spent_today': spent,
@@ -170,7 +196,7 @@ class OddsClient:
                           'used': r[1] if r else None, 'checked': r[2] if r else None,
                           'invalid': bool(r and r[4])} for k, r in rows.items()]}
 
-    def record(self, key, response, path, estimated):
+    def record(self, key, response, path, estimated, markets=None):
         def header(name):
             try:
                 return max(0, int(response.headers['x-requests-' + name]))
@@ -197,18 +223,28 @@ class OddsClient:
             used=COALESCE(excluded.used,odds_key_budgets.used),checked=excluded.checked,
             blocked_until=excluded.blocked_until,invalid=excluded.invalid""",
             (key_id(key), month, remaining, used, time.time(), blocked, int(invalid)))
-        self.store.db.execute('INSERT INTO odds_usage(key_id,requested,month,feed,cost,status) VALUES(?,?,?,?,?,?)',
+        cursor = self.store.db.execute('INSERT INTO odds_usage(key_id,requested,month,feed,cost,status) VALUES(?,?,?,?,?,?)',
                               (key_id(key), time.time(), month, path, cost, response.status_code))
+        if cost:
+            feed = ('first-period' if markets == 'totals_p1' else 'props' if path.startswith('/events/')
+                    else 'futures' if markets == 'outrights' else 'moneylines')
+            bucket = spending.get()
+            self.store.db.execute('INSERT INTO odds_charges VALUES(?,?,?)', (cursor.lastrowid, feed, bucket))
+            odds_archive.enqueue(self.store.db, time.time(), 'usage',
+                                 dict(feed=feed, bucket=bucket, cost=cost, status=response.status_code))
         self.store.db.commit()
         return code
 
-    async def sync_budgets(self):
-        """Free /sports checks, at most once per key per day; no paid odds."""
+    async def sync_budgets(self, *, reconcile=False):
+        """Reconcile using free /sports calls on a new UTC day or pool change."""
         async with self.lock:
             keys = odds_api_keys()
+            day = datetime.now(timezone.utc).date()
+            signature = (day, tuple(key_id(k) for k in keys))
+            force = reconcile and signature != self.last_sync
             rows = self.budgets(keys)
             for key, row in rows.items():
-                if row and row[2] and time.time() - row[2] < 86400:
+                if not force and row and row[2] and time.time() - row[2] < 86400:
                     continue
                 try:
                     async with self.store.limit:
@@ -221,13 +257,18 @@ class OddsClient:
                         (key_id(key), month, time.time()))
                     self.store.db.commit()
                     continue
+            if reconcile:
+                known = self.budgets(keys)
+                self.last_sync = signature if all(r and (r[4] or None not in r[:2]) for r in known.values()) else None
             return self.status()
 
     async def request(self, path, params=None, sport='icehockey_nhl'):
         async with self.lock:
             try:
                 return await self._request(path, dict(params or {}), sport)
-            except OddsError:
+            except OddsError as exc:
+                if self.plan:
+                    self.plan['last_error'] = str(exc)
                 raise
             except httpx.TimeoutException:
                 raise OddsError('Odds provider request timed out') from None
@@ -242,6 +283,18 @@ class OddsClient:
             raise OddsError('Odds key not configured in keys.json or /etc/secrets/keys.json')
         cost = request_cost(path, params)
         if cost:
+            bucket = spending.get()
+            if bucket != 'manual' and not self.memory.allow(essential=True):
+                raise OddsError('Odds refresh paused for memory pressure')
+            if self.plan.get('utc_day') == datetime.now(timezone.utc).date().isoformat():
+                month, _ = self.period()
+                _, charges = self.accounting(month)
+                if charges[bucket] + cost > self.plan['ceilings'][bucket]:
+                    raise OddsError('Monthly odds allocation reached')
+                balances = self.budgets(keys)
+                available = sum(r[0] or 0 for r in balances.values() if r and not r[4])
+                if bucket == 'routine' and available - cost < self.plan['reserve'] - charges['manual'] - charges['news']:
+                    raise OddsError('Reserved odds credits protected')
             limit, spent = self.daily_budget(keys)
             if spent + cost > limit:
                 raise OddsError('Odds daily budget reached; cached prices retained')
@@ -258,7 +311,7 @@ class OddsClient:
             async with self.store.limit:
                 response = await self.store.client.get(API_ROOT + '/sports/' + sport + path,
                                                         params={**params, 'apiKey': key})
-            code = self.record(key, response, path, cost)
+            code = self.record(key, response, path, cost, params.get("markets"))
             if response.status_code == 200:
                 self.key_index = (keys.index(key) + 1) % len(keys)
                 self.exhausted_until = 0

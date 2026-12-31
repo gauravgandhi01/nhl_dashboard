@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { formatDate, formatTimestamp } from "./dates";
 import { Overview, Trends, Filters } from "./BetInsights";
+import { defaultTrendView } from "./TrendFilters";
 import {
   cash,
   filterTickets,
@@ -490,6 +491,7 @@ export function Bets() {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [filters, setFilters] = useState<Criteria>({});
+  const [trendView, setTrendView] = useState(defaultTrendView);
   const version = useRef(0);
   const switchView = (index: number) => {
     setParams({
@@ -662,7 +664,9 @@ export function Bets() {
             <Live data={data} board={board} />
           )}
           {view === 0 && <Overview data={data} drill={drill} />}
-          {view === 1 && <Trends data={data} drill={drill} />}
+          {view === 1 && (
+            <Trends data={data} drill={drill} view={trendView} change={setTrendView} />
+          )}
           {view === 3 && <History data={data} initial={filters} />}
           {view === 4 && <Review data={data} busy={busy} update={update} />}
         </>

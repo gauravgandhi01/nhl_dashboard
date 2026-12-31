@@ -1,11 +1,12 @@
 """Shared event/player-ID prop cache with scheduled, deduplicated refreshes."""
 import asyncio
+import json
 import logging
 import math
 import time
 from datetime import datetime, timezone
 
-from . import prop_history
+from . import prop_history, odds_archive
 from .first_period_odds import event_game, SOURCE
 from .odds_client import OddsError, novig_limit, odds_client, odds_configured
 from .odds_config import REMOVED_BOOKMAKERS, bookmaker_fees
@@ -13,7 +14,7 @@ from .odds_fees import effective_american
 from .player_identity import resolve_player
 from .service import display_name
 from .stats import number
-from .odds_policy import refresh_due
+from .odds_policy import INACTIVE_SCHEDULE_STATES, refresh_due
 
 BOOKS = ('betonlineag', 'draftkings', 'fanatics', 'fanduel',
          'kalshi', 'novig', 'prophetx', 'williamhill_us')
@@ -42,7 +43,7 @@ def timestamp(value):
 
 def eligible(game):
     return (game.get('gameState') in ['FUT', 'PRE']
-            and game.get('gameScheduleState') not in ['PPD', 'CNCL']
+            and game.get('gameScheduleState') not in INACTIVE_SCHEDULE_STATES
             and (timestamp(game.get('startTimeUTC')) or 0) > time.time())
 
 
@@ -94,6 +95,18 @@ def normalize_props(event, roster, aliases=None):
     return {'players': players, 'unmatched_names': sorted(unresolved), 'matched_players': len(players)}
 
 
+def encode_game(game):
+    return json.dumps(game, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
+
+
+def encode_response(data):
+    """Join pre-encoded games without reconstructing thousands of quote objects."""
+    games = data.pop('games')
+    fields = encode_game(data)
+    entries = [encode_game(gid) + b':' + body for gid, body in games.items()]
+    return fields[:-1] + b',"games":{' + b','.join(entries) + b'}}'
+
+
 class PlayerProps:
     def __init__(self, providers):
         self.p = providers
@@ -133,19 +146,21 @@ class PlayerProps:
                 'state': game.get('gameState'), 'start': game.get('startTimeUTC'),
                 'away': game.get('awayTeam', {}).get('abbrev'), 'home': game.get('homeTeam', {}).get('abbrev'),
                 'away_id': game.get('awayTeam', {}).get('id'), 'home_id': game.get('homeTeam', {}).get('id'),
-                **({'players': {}} if game.get('gameScheduleState') in ['PPD', 'CNCL'] else {}),
+                **({'players': {}} if game.get('gameScheduleState') in INACTIVE_SCHEDULE_STATES else {}),
                 'status': ('stale' if stale else 'available') if row and row[0] else 'unavailable' if row and row[3] else 'not_loaded',
                 'retrieved_at': datetime.fromtimestamp(row[1], timezone.utc).isoformat() if row and row[1] else None,
                 'error': row[3] if row else None}
 
-    def failure(self, game, error):
+    def failure(self, game, error, day=None):
         logger.warning('Player props unavailable game_id=%s reason=%s', game['id'], error)
         self.p.store.db.execute('''INSERT INTO player_prop_odds VALUES(?,?,NULL,0,?,?)
             ON CONFLICT(game_id) DO UPDATE SET attempted=excluded.attempted,error=excluded.error''',
             (game['id'], VERSION, time.time(), error))
+        if day:
+            odds_archive.update(self.p.store.db, day, 'props', game['id'], time.time(), failed=True)
         self.p.store.db.commit()
 
-    async def refresh_game(self, game, events):
+    async def refresh_game(self, game, events, day=None):
         now = time.time()
         try:
             matches = [e for e in events if (event_game(e, [game]) or {}).get('id') == game['id']]
@@ -167,13 +182,16 @@ class PlayerProps:
                         roster.append({'id': p['id'], 'name': f"{display_name(p.get('firstName'))} {display_name(p.get('lastName'))}", 'team': team})
                 if not any(p['team'] == team for p in roster):
                     raise PropUnavailable(f'Current NHL roster is empty for {team}; prices not requested')
-            if not eligible(game):
+            if not eligible(game) or timestamp(event['commence_time']) <= time.time():
                 raise PropUnavailable('Game already started; pregame prices not requested')
             body = await self.client.request(f'/events/{eid}/odds', {
                 'bookmakers': ','.join(BOOKS), 'markets': ','.join(MARKETS), 'oddsFormat': 'american',
                 'includeBetLimits': 'true'})
             if body.get('id') != eid or (event_game(body, [game]) or {}).get('id') != game['id']:
                 raise PropUnavailable('Odds response does not match the requested NHL matchup')
+            received = time.time()
+            if not eligible(game) or received >= min(timestamp(e['commence_time']) for e in (event, body)):
+                raise PropUnavailable('Response arrived after puck drop')
             result = {**normalize_props(body, roster), 'event_id': eid, 'roster_sources': sources,
                       'usage': dict(self.client.usage)}
             if not result['players'] and self.cached(game)['players']:
@@ -181,13 +199,18 @@ class PlayerProps:
             with self.p.store.db as db:
                 prop_history.archive_previous(db, game['id'], VERSION)
                 db.execute('INSERT OR REPLACE INTO player_prop_odds VALUES(?,?,?,?,?,NULL)',
-                           (game['id'], VERSION, prop_history.encode_snapshot(result), now, now))
+                           (game['id'], VERSION, prop_history.encode_snapshot(result), received, now))
+                if result['players']:
+                    odds_archive.enqueue(db, received, 'props', result['players'], game)
+                if day:
+                    odds_archive.update(db, day, 'props', game['id'], now, received)
         except (PropUnavailable, OddsError) as exc:
-            self.failure(game, str(exc))
+            self.failure(game, str(exc), day)
         except (ValueError, KeyError, TypeError, AttributeError):
-            self.failure(game, 'Props response schema invalid; cached prices retained when available')
+            self.failure(game, 'Props response schema invalid; cached prices retained when available', day)
 
-    async def view(self, date, game_id=None, refresh=False, force=False, refresh_after=None):
+    async def view(self, date, game_id=None, refresh=False, force=False, refresh_after=None, *,
+                   events=None, background=False, encode=False, raw_games=False):
         schedule = await self.p.nhl(f'score/{date}', 600)
         configured = odds_configured()
         result = {'date': date, 'configured': configured, 'games': {}, 'books': list(BOOKS),
@@ -198,10 +221,9 @@ class PlayerProps:
         games = [g for g in schedule.data['games'] if game_id is None or g['id'] == game_id]
         if schedule.stale:
             result['schedule_stale'] = True
-        should_refresh = refresh
-        if should_refresh and schedule.stale:
+        if refresh and schedule.stale:
             result['error'] = 'Schedule is stale; props not requested'
-        elif should_refresh and configured:
+        elif refresh and configured:
             async with self.lock:
                 pending = []
                 for game in games:
@@ -210,17 +232,24 @@ class PlayerProps:
                         pending.append(game)
                 if pending:
                     try:
-                        events = await self.client.request('/events')
+                        if events is None:
+                            events = await self.client.request('/events')
                         if not isinstance(events, list):
                             raise ValueError('Invalid events')
                         events = [e for e in events if event_game(e, schedule.data['games']) is not None]
                         for game in pending:
-                            await self.refresh_game(game, events)
+                            if background and not self.client.memory.allow(essential=True):
+                                break
+                            await self.refresh_game(game, events, date)
                     except OddsError as exc:
                         for game in pending:
-                            self.failure(game, str(exc))
+                            self.failure(game, str(exc), date)
                     except (ValueError, KeyError, TypeError):
                         for game in pending:
-                            self.failure(game, 'Odds event discovery returned an invalid response')
-        result['games'] = {str(g['id']): self.cached(g) for g in games}
+                            self.failure(game, 'Odds event discovery returned an invalid response', date)
+        if background:
+            return
+        for g in games:
+            game = g if raw_games else self.cached(g)
+            result['games'][str(g['id'])] = encode_game(game) if encode else game
         return result

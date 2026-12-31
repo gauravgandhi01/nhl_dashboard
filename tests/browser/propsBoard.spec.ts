@@ -347,3 +347,39 @@ test("opponent rank beside the logo grades defense consistently for both prop si
   await expect(page.locator(".pb-log img").first()).toHaveAttribute("alt", "NYR");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("visible board reads only changed games and keeps filters without spending", async ({ page }) => {
+  const day = "2027-01-02";
+  await page.clock.install({ time: new Date(day + "T16:00:00Z") });
+  const calls: string[] = [];
+  let version = 1;
+  await page.route("**/api/**", route => {
+    const url = new URL(route.request().url());
+    calls.push(route.request().method() + " " + url.pathname + (url.searchParams.get("game_id") || ""));
+    if (url.pathname.endsWith("versions"))
+      return route.fulfill({json: { props: { "123": { fetched: version }, "456": { fetched: 1 } } }});
+    const data = fixture();
+    data.date = day;
+    data.games["123"].frames.at(-1)!.prices["18"].shots[0][2][0][2] = -120 - version;
+    data.games["123"].frames.at(-1)!.prices["18"].shots[0][2][0][3] = -120 - version;
+    return route.fulfill({ json: data });
+  });
+  await page.goto("/props?date=" + day);
+  await page.getByLabel("Line", { exact: true }).selectOption("all");
+  await expect(page.locator(".pb-row").filter({hasText:"-121"})).toBeVisible();
+  await page.clock.fastForward(61000);
+  await expect.poll(() => calls.filter(c => c.endsWith("versions")).length).toBeGreaterThanOrEqual(2);
+  expect(calls.filter(c => c.includes("/api/props"))).toEqual(["GET /api/props"]);
+  await page.evaluate(() => Object.defineProperty(document, "hidden", { value: true, configurable: true }));
+  version++;
+  const n = calls.length;
+  await page.clock.fastForward(61000);
+  expect(calls).toHaveLength(n);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator(".pb-row").filter({hasText:"-122"})).toBeVisible();
+  await expect(page.getByLabel("Line", { exact: true })).toHaveValue("all");
+  expect(calls.filter(c => !c.endsWith("versions"))).toEqual(["GET /api/props", "GET /api/props123"]);
+});

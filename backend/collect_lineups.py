@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import secrets
+import sqlite3
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from . import odds_archive
 from .cache import Store
 from .lineup_uploads import GoalieSnapshot, LineupBatch
 from .providers import Providers, TEAM_NAMES, parse_goalies, parse_lineups
@@ -132,6 +134,12 @@ async def run(args):
     include_goalies = args.dry_run
     async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=20), follow_redirects=False) as client:
         if config:
+            try:
+                sync = odds_archive.sync(client, config, ROOT / 'data' / 'odds-archive.sqlite3')
+                if await asyncio.wait_for(sync, timeout=20):
+                    print('Odds history may have a gap. Check the local gaps table.', file=sys.stderr)
+            except (httpx.HTTPError, sqlite3.Error, OSError, KeyError, TypeError, ValueError):
+                print('Odds archive sync deferred. Continuing lineup upload.', file=sys.stderr)
             status = await remote_request(client, config, 'GET')
             if status.get('mode') != 'uploaded':
                 raise RuntimeError('Set NHL_DFO_LINEUP_MODE=uploaded on Render before running the collector')

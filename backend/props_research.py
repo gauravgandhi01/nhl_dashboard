@@ -3,7 +3,7 @@ import asyncio
 import time
 from collections import defaultdict
 
-from .player_props import VERSION, timestamp
+from .player_props import VERSION, timestamp, encode_game
 from .odds_config import movement_bookmakers
 from .prop_history import history, meets_minimum, price_frame
 from .prop_suggestions import track
@@ -27,15 +27,19 @@ def opponent_ranks(rows, cutoff):
     return league_ranks(stats, ['shots', 'goals'])
 
 
-async def board(service, date, *, update_logs=False, game_id=None, suggested=False):
-    data = await service.view(date)
+async def board(service, date, *, update_logs=False, game_id=None, suggested=False, only_game=None, read_only=False, encode=False):
+    if encode:
+        data = await service.view(date, only_game, raw_games=True)
+    else:
+        data = await service.view(date) if only_game is None else await service.view(date, only_game)
     p = service.p
     cutoff = min(date, today_et())
     season = season_for_date(date)
     books, players, targets, teams = {}, {}, set(), set()
     shot_players = set()
     rosters, appearances = {}, {}
-    for game in data['games'].values():
+    for gid, raw in data['games'].items():
+        game = service.cached(raw) if encode else raw
         roster = game.pop('players')
         at = timestamp(game['retrieved_at'])
         current = roster if suggested else price_frame(roster, at, minimum=MINIMUM_ODDS, include_liquidity=True)
@@ -43,6 +47,8 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
         game['matched_players'] = len(current)
         game['frames'] = []
         if not current:
+            if encode:
+                data["games"][gid] = encode_game(game)
             continue
         for key in ('roster_sources', 'usage', 'unmatched_names', 'event_id'):
             game.pop(key, None)
@@ -68,6 +74,9 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
             teams.update([game['away'], game['home']])
             game['frames'] = history(p.store.db, game['game_id'], VERSION, minimum=MINIMUM_ODDS)
             game['frames'].append({'at': at, 'prices': current})
+        if encode:
+            data['games'][gid] = encode_game(game)
+            del game, roster, current
 
     async def cached(path):
         return await p.store.last_good(f'{WEB}/{path}', 'NHL', object_json, 'Not cached')
@@ -91,7 +100,9 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
 
     ranks, summary_at = {}, None
     if players:
-        await asyncio.gather(*(add_log(pid, player) for pid, player in players.items()))
+        entries = list(players.items())
+        for offset in range(0, len(entries), 12):
+            await asyncio.gather(*(add_log(pid, player) for pid, player in entries[offset:offset+12]))
         attempts = p.store.load_shot_attempts(season, recent_games) if recent_games else {}
         for pid, game_ids in recent_games.items():
             log = players[pid]['log']
@@ -112,6 +123,6 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
         ranks = opponent_ranks(summary.data, cutoff)
         summary_at = summary.retrieved_at
     if suggested:
-        data['suggestions'] = await track(p, data, rosters, players, appearances, ranks, summary_at)
+        data['suggestions'] = await track(p, data, rosters, players, appearances, ranks, summary_at, read_only=read_only)
     return {**data, 'players': players, 'books': books, 'ranks': ranks, 'cutoff': cutoff,
             'movement_books': movement_bookmakers()}

@@ -3,6 +3,7 @@ from datetime import datetime
 import time
 from zoneinfo import ZoneInfo
 
+INACTIVE_SCHEDULE_STATES = {'PPD', 'CNCL', 'CANCELED', 'CANCELLED'}
 MONEYLINE_TTL = 30 * 60
 MANUAL_COOLDOWN = 5 * 60
 FAILURE_COOLDOWN = 10 * 60

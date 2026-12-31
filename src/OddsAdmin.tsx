@@ -1,8 +1,39 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { todayEt } from "./dates";
+import { todayEt, formatTimestamp } from "./dates";
 
-type Budget = { key_count: number; known_keys: number; remaining: number; spent_today: number; daily_budget: number };
+type Budget = { key_count: number; known_keys: number; remaining: number; spent_today: number; daily_budget: number;
+  provider_used?: number;
+  plan?: { mode?: string; warning?: string; last_error?: string; capacity: number; projected: number; next: Record<string, number>;
+    scheduled_today: number; ceilings: Record<string, number>; unattributed: number };
+  feeds?: Record<string, number>;
+  buckets?: Record<string, number>;
+  memory?: { state: string; peak_mb: number; current_mb: number | null; limit_mb: number; deferred: number; recoveries: number };
+};
+
+function Monitor({ budget }: { budget: Budget }) {
+  const { plan, feeds, memory, buckets } = budget;
+  return <div className="odds-monitor">
+    {plan?.warning && <p className="warning">{plan.warning}</p>}
+    {plan?.last_error && <p className="warning">Last request error · {plan.last_error}</p>}
+    {plan?.mode === "fallback" && <p className="warning">Incomplete forecast or balances. Conservative limits active.</p>}
+    {plan?.mode === "adaptive" && <>
+      <p>Monthly usage <strong>{budget.provider_used} / {plan.capacity}</strong> · Projected {plan.projected}
+        <br />Scheduled today {plan.scheduled_today} credits (UTC)</p>
+      {Object.entries(plan.ceilings).map(([name, limit]) =>
+        <div key={name}><span>{name}</span><span>{buckets?.[name] || 0} / {limit} · {Math.max(0, limit - (buckets?.[name] || 0))} left</span></div>)}
+      {!!plan.unattributed && <p>{plan.unattributed} provider credits outside this ledger</p>}
+      <p>Feed usage and next planned refresh</p>
+      {["moneylines", "first-period", "props", "futures"].map(name =>
+        <div key={name}><span>{name}</span><span>{feeds?.[name] || 0} · {plan.next[name]
+          ? formatTimestamp(new Date(plan.next[name]*1000).toISOString()) : "No pending slot"}</span></div>)}
+    </>}
+    {memory && <p className={memory.state === "normal" ? "muted" : "warning"}>
+      Memory {memory.current_mb == null ? "unavailable" : Math.round(memory.current_mb) + " MB"} · Peak {Math.round(memory.peak_mb)} / {memory.limit_mb} MB
+      <br />{memory.state} · {memory.deferred} deferrals · {memory.recoveries} recoveries
+    </p>}
+  </div>;
+}
 
 // Deliberately absent from navigation. The backend always requires authentication.
 export function OddsAdmin() {
@@ -70,6 +101,7 @@ export function OddsAdmin() {
       <button className="refresh-button" disabled={busy} onClick={close}>Close</button>
     </div>
     {budget && <p>{budget.known_keys}/{budget.key_count} keys checked · {budget.remaining} known credits remaining · {budget.spent_today}/{budget.daily_budget} credits used today (UTC)</p>}
+    {budget && <Monitor budget={budget} />}
     {message && <p role="status">{message}</p>}
   </dialog>;
 }

@@ -13,7 +13,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import bet_api
+from . import bet_api, odds_archive
 from .cache import Store
 from .closing_lines import snapshot as closing_lines_snapshot
 from .stats import season_for_date
@@ -27,9 +27,10 @@ from .first_period import FirstPeriod
 from .first_period_odds import FirstPeriodOdds
 from .streaks import Streaks
 from .moneyline import Moneylines
-from .odds_client import odds_client, odds_configured
+from .odds_client import odds_client, odds_configured, spending
+from .odds_scheduler import Scheduler
 from .odds_policy import expensive_refresh_after
-from .player_props import PlayerProps
+from .player_props import PlayerProps, encode_response
 from .props_research import board as props_board
 from .stanley_cup import StanleyCup
 from .runtime_db import database_path
@@ -59,10 +60,32 @@ def odds_refresh_payload(payload):
     return {**payload, 'manual_refresh_enabled': manual_odds_refresh_enabled()}
 
 
+async def refresh_first_period_odds(app, day, refresh_after=None):
+    token = spending.set('routine')
+    try:
+        await app.state.first_period_odds.refresh(day, refresh_after=refresh_after)
+    except Exception:
+        logger.warning('Automatic first-period odds refresh failed')
+    finally:
+        spending.reset(token)
+
+
 async def automatic_odds_refresh(app, interval=60):
+    adaptive = os.environ.get('NHL_ODDS_REFRESH_MODE', 'legacy') == 'adaptive'
+    scheduler = Scheduler(app) if adaptive else None
+    spending.set('routine')
     try:
         while True:
             if odds_configured():
+                if scheduler:
+                    try:
+                        handled = await scheduler.tick()
+                    except Exception:
+                        logger.warning('Odds scheduler tick failed, retrying')
+                        handled = True
+                    if handled is not False:
+                        await asyncio.sleep(min(interval, 15))
+                        continue
                 current = today_et()
                 try:
                     await odds_client(app.state.dashboard.p.store).sync_budgets()
@@ -74,12 +97,9 @@ async def automatic_odds_refresh(app, interval=60):
                     logger.warning('Automatic moneyline refresh failed')
                 slot = expensive_refresh_after()
                 if slot is not None:
+                    await refresh_first_period_odds(app, current, slot)
                     try:
-                        await app.state.first_period_odds.refresh(current, refresh_after=slot)
-                    except Exception:
-                        logger.warning('Automatic first-period odds refresh failed')
-                    try:
-                        await app.state.player_props.view(current, refresh=True, refresh_after=slot)
+                        await app.state.player_props.view(current, refresh=True, refresh_after=slot, background=True)
                     except Exception:
                         logger.warning('Automatic player props refresh failed')
             await asyncio.sleep(interval)
@@ -117,18 +137,25 @@ async def lifespan(app):
                 app.state.research = app.state.first_period.research = app.state.first_period_odds.research = research
                 research.task = asyncio.create_task(research.maintain(app.state.first_period))
     app.state.puck = PuckMarkets(store)
+    app.state.startup_day = today_et()
+    app.state.startup_first_period_odds = None
+    startup_enabled = os.environ.get('NHL_FIRST_PERIOD_ODDS_ON_STARTUP', 'true').strip().lower() not in FALSE_VALUES
+    if startup_enabled and odds_configured() and odds_client(store).memory.allow(essential=True):
+        app.state.startup_first_period_odds = asyncio.create_task(
+            refresh_first_period_odds(app, app.state.startup_day))
     app.state.automatic_odds_refresh = None
     if automatic_odds_refresh_enabled():
         app.state.automatic_odds_refresh = asyncio.create_task(automatic_odds_refresh(app))
     try:
         yield
     finally:
-        if app.state.automatic_odds_refresh:
-            app.state.automatic_odds_refresh.cancel()
-            try:
-                await app.state.automatic_odds_refresh
-            except asyncio.CancelledError:
-                pass
+        for task in (app.state.automatic_odds_refresh, app.state.startup_first_period_odds):
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         if app.state.research:
             await app.state.research.close()
         await app.state.first_period.close()
@@ -216,6 +243,11 @@ async def load_deployment(team: str, date: Date):
     return await app.state.puck.deployment(team, date.isoformat(), today_et(), True, load=True)
 
 
+@app.get('/api/odds/versions')
+async def odds_versions(date: Date | None = None):
+    return odds_archive.versions(app.state.dashboard.p.store.db, date.isoformat() if date else today_et())
+
+
 @app.get('/api/odds/moneyline')
 async def moneyline(date: Date | None = None):
     return odds_refresh_payload(app.state.moneylines.cached(date.isoformat() if date else today_et()))
@@ -234,34 +266,50 @@ async def streaks(date: Date | None = None, scope: Literal['league', 'tonight'] 
 
 
 @app.get('/api/props')
-async def props(date: Date | None = None):
-    result = await props_board(app.state.player_props, date.isoformat() if date else today_et())
-    return JSONResponse(odds_refresh_payload(result))
+async def props(date: Date | None = None, game_id: int | None = None):
+    async with app.state.player_props.client.read_lock:
+        result = await props_board(app.state.player_props, date.isoformat() if date else today_et(), only_game=game_id, encode=True)
+        return Response(encode_response(odds_refresh_payload(result)), media_type="application/json")
 
 
 @app.post('/api/props/stats')
 async def props_stats(date: Date | None = None, game_id: int | None = None):
-    result = await props_board(app.state.player_props, date.isoformat() if date else today_et(),
-                               update_logs=True, game_id=game_id)
-    return JSONResponse(odds_refresh_payload(result))
+    async with app.state.player_props.client.read_lock:
+        result = await props_board(app.state.player_props, date.isoformat() if date else today_et(),
+                                   update_logs=True, game_id=game_id, encode=True)
+        return Response(encode_response(odds_refresh_payload(result)), media_type="application/json")
+
+
+@app.get('/api/props/suggested')
+async def cached_suggested_props(date: Date | None = None):
+    async with app.state.player_props.client.read_lock:
+        result = await props_board(app.state.player_props, date.isoformat() if date else today_et(),
+                                   suggested=True, read_only=True)
+        return JSONResponse(odds_refresh_payload(result))
 
 
 @app.post('/api/props/suggested')
 async def suggested_props(date: Date | None = None, update_logs: bool = False):
-    result = await props_board(app.state.player_props, date.isoformat() if date else today_et(),
-                               suggested=True, update_logs=update_logs)
-    return JSONResponse(odds_refresh_payload(result))
+    async with app.state.player_props.client.read_lock:
+        result = await props_board(app.state.player_props, date.isoformat() if date else today_et(),
+                                   suggested=True, update_logs=update_logs)
+        return JSONResponse(odds_refresh_payload(result))
 
 
 @app.get('/api/player-props')
 async def player_props(date: Date | None = None, game_id: int | None = None):
-    return odds_refresh_payload(await app.state.player_props.view(date.isoformat() if date else today_et(), game_id))
+    async with app.state.player_props.client.read_lock:
+        result = await app.state.player_props.view(date.isoformat() if date else today_et(), game_id, encode=True)
+        return Response(encode_response(odds_refresh_payload(result)), media_type="application/json")
 
 
 @app.post('/api/player-props/refresh')
 async def player_props_refresh(date: Date | None = None, game_id: int | None = None):
     require_manual_odds_refresh()
-    return odds_refresh_payload(await app.state.player_props.view(date.isoformat() if date else today_et(), game_id, refresh=True, force=True))
+    async with app.state.player_props.client.read_lock:
+        result = await app.state.player_props.view(date.isoformat() if date else today_et(), game_id,
+                                                   refresh=True, force=True, encode=True)
+        return Response(encode_response(odds_refresh_payload(result)), media_type="application/json")
 
 
 @app.get('/api/first-period')
@@ -284,7 +332,12 @@ async def first_period_history(game_id: int):
 
 @app.get('/api/first-period/odds')
 async def first_period_odds(date: Date | None = None):
-    return odds_refresh_payload(app.state.first_period_odds.cached(date.isoformat() if date else today_et()))
+    day = date.isoformat() if date else today_et()
+    startup = app.state.startup_first_period_odds
+    # The tab reads once on mount. Let an early read share the in-flight refresh.
+    if day == app.state.startup_day and startup and not startup.done():
+        await asyncio.shield(startup)
+    return odds_refresh_payload(app.state.first_period_odds.cached(day))
 
 
 @app.post('/api/first-period/odds/refresh')
@@ -330,8 +383,14 @@ async def admin_odds_refresh(feed: Literal['moneylines', 'props', 'first-period'
     if feed in ['first-period', 'all']:
         result['first-period'] = await app.state.first_period_odds.refresh(day, force=True)
     if feed in ['props', 'all']:
-        result['props'] = await app.state.player_props.view(day, game_id, refresh=True, force=True)
+        async with app.state.player_props.client.read_lock:
+            result['props'] = await app.state.player_props.view(day, game_id, refresh=True, force=True, encode=True)
     result['budget'] = odds_client(app.state.dashboard.p.store).status()
+    if 'props' in result:
+        # Preserve the admin API while avoiding a second expanded copy of all player prices.
+        other = JSONResponse({k: v for k, v in result.items() if k != 'props'}).body
+        return Response(other[:-1] + b',"props":' + encode_response(result['props']) + b'}',
+                        media_type='application/json')
     return result
 
 

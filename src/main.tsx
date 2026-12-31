@@ -625,6 +625,9 @@ function Slate() {
           </RefreshMenu>
         </div>
       </div>
+      {odds.data?.retrieved_at && <small className={odds.data.status === "stale" ? "warning" : "muted"}>
+        {odds.data.status === "stale" ? "Stale game odds" : "Game odds saved"} {stamp(odds.data.retrieved_at)}
+      </small>}
       {stale && <p className="score-warning warning" role="status">Score updates unavailable. Showing the last saved scores.</p>}
       {filter === "upcoming" && <Scoreboard games={[...gamesByTab.started, ...gamesByTab.final].filter(matchesFilters)} />}
       {loading ? (

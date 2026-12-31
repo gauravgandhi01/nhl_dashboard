@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from .cache import Feed
+from .odds_archive import export_page
 from .providers import TEAM_NAMES
 
 MAX_BODY_BYTES = 256 * 1024
@@ -225,3 +226,11 @@ async def upload_status(request: Request):
          'uploaded_at': datetime.fromtimestamp(uploaded, timezone.utc).isoformat(),
          'status': 'expired' if now - fetched > MAX_AGE_SECONDS else 'stale' if now - fetched > FRESH_SECONDS else 'available'}
         for team, fetched, uploaded in rows]}
+
+
+@router.get('/odds-export', dependencies=[Depends(require_upload_token)], include_in_schema=False)
+async def export_odds(request: Request, stream: str = '', after: int = 0):
+    client = request.app.state.player_props.client
+    if not client.memory.allow():
+        raise HTTPException(503, 'Archive export deferred for memory pressure')
+    return export_page(client.store.db, stream, max(0, after))

@@ -231,7 +231,8 @@ def test_automatic_odds_refresh_includes_player_props(monkeypatch):
             calls.append(('first_period', date, force, refresh_after))
 
     class Props:
-        async def view(self, date, game_id=None, refresh=False, refresh_after=None):
+        async def view(self, date, game_id=None, refresh=False, refresh_after=None, background=False):
+            assert background
             calls.append(('props', date, game_id, refresh, refresh_after))
 
     budget = SimpleNamespace(sync_budgets=AsyncMock())

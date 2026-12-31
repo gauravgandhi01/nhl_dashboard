@@ -1,7 +1,14 @@
-# Current refresh policy (December 29, 2026)
+# Current refresh policy (December 31, 2026)
 
-Moneylines and game totals refresh every 30 minutes when automatic odds are enabled.
-Player props and first-period odds refresh at 11:00, 15:00, and 18:00 Eastern,
+With credentials configured, the backend loads today's first-period odds once
+at startup, reusing snapshots less than an hour old. Set
+`NHL_FIRST_PERIOD_ODDS_ON_STARTUP=false` to skip this load.
+
+See [adaptive scheduling and the Render rollout checklist](adaptive-odds.md)
+for the 82.5% target, game-relative slots, memory controls and laptop archive.
+
+The optional legacy scheduler refreshes moneylines and game totals every 30 minutes.
+It refreshes player props and first-period odds at 11:00, 15:00, and 18:00 Eastern,
 only for unstarted games. Existing snapshots satisfy a slot after process restarts.
 Player props request seven markets across eight books. These cover standard shots,
 points, goals and assists, alternate shots and points, and anytime goalscorer.
@@ -12,15 +19,14 @@ frontend assets or browser storage and clears when the panel closes. This path
 works with public manual refresh disabled. Five-minute deduplication, ten-minute
 failure backoff, and the daily budget still apply. The selected date is used.
 
-The shared client checks all configured keys using free `/sports` calls at most
-once per key per day and records quota response headers. Selection considers
+The shared client checks all configured keys using free `/sports` calls for daily reconciliation and pool changes and records quota response headers. Selection considers
 request cost and balance, rotates ties, and tries other eligible keys on rejection.
 Small remaining balances can be combined by splitting markets/bookmaker groups
 into single-credit calls, then merging results. All feeds, including Stanley Cup
 odds, use this client. SQLite stores hashed identifiers, balances, cooldowns,
 and a charged-request ledger; no raw keys or authenticated URLs are persisted.
 
-The default daily cap allocates 90% of the pooled monthly allowance over the
+The legacy daily cap allocates 90% of the pooled monthly allowance over the
 month and tightens when remaining credits fall behind that pace. The monthly
 allowance comes from used + remaining headers (500/key until known). Daily
 accounting is UTC. `NHL_ODDS_DAILY_BUDGET` overrides this cap. The cap includes

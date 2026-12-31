@@ -256,9 +256,11 @@ launching locally, or mount the same JSON as Render secret file
 `/etc/secrets/keys.json`. The application reads the `api_keys` array from those
 files, or from `NHL_ODDS_KEYS_PATH` if set, and does not read
 `firstperiodstats/key.json` or any other legacy credential file.
-The tab reads cached prices without making provider requests. Current `totals_p1`
-event markets are requested by the three daily automatic refresh slots or an
-explicit authorized refresh. By default odds
+With keys configured, the backend loads today's `totals_p1` prices in the
+background on startup, using the Eastern date. It reuses snapshots less than an
+hour old. Opening the tab reads the cache and waits for any startup load for
+that date. Further refreshes come from the optional schedule or an authorized
+manual refresh. By default odds
 requests use the configured US regions (`us,us2,us_ex`). Edit
 `config/odds.json` and set `"bookmakers": ["fanduel", "draftkings", "kalshi"]`
 to request only specific supported bookmaker keys instead. Refreshes are serialized and deduplicated, stop on
@@ -353,12 +355,17 @@ unknown placement timing. The sheet is the sole source of grades and money.
 - **Overview** shows paid results and all-in net. Flat ROI averages each
   settled positive-risk ticket's net divided by its risk. Pushes and cash-outs
   contribute to profit and stake. Hit rate uses only wins and losses.
-- **Trends & Spots** combines filters and groups results by line, player,
-  venue, rest, price and other attributes. Set minimum paid picks to zero
-  to include small samples. Team splits for game totals overlap. Parlays and
+- **Trends & Spots** filters tickets by market, line, player, team, sportsbook
+  and month. **More filters** contains game context and ticket details. Choices
+  narrow as you filter. Open the ticket count to see matches in History.
+  **Group rows by** and the minimum sample size affect only the breakdown.
+  The unfiltered view starts at ten distinct settled paid picks per row.
+  Filtered views show all rows unless you set a minimum. **Show all** removes
+  the minimum. Team splits for game totals overlap. Parlays and
   round robins carry one financial result each. Their legs are counted separately.
   The first-period over 1.5 comparison uses verified period results through
-  the latest ticket date. Simulated returns use one unit per available
+  the latest ticket date and follows only the team and rest filters.
+  Simulated returns use one unit per available
   BetOnline quote. Archived forecasts use the last recorded pregame snapshot,
   which can be later than ticket placement.
 - **Live** shows provisional progress for recognized open selections.
@@ -483,8 +490,7 @@ from `/etc/secrets/keys.json` at runtime:
 }
 ```
 
-Restart the backend after changing the file. The backend checks every configured key through the free `/sports` endpoint
-(at most once per key per day), records quota headers after requests, and selects
+Restart the backend after changing the file. The backend uses free `/sports` checks for daily balance reconciliation and adaptive pool changes, records quota headers after requests, and selects
 keys with sufficient remaining balance, rotating equal balances. It can try another
 key when one is rejected, rate-limited, or out of credits. When no individual key
 can cover a request but the pool can, it splits markets and bookmaker groups into
@@ -612,7 +618,7 @@ or first-period configuration. Prices may be missing at any of these books.
 **Load game props** fetches one event; **Load slate props** fetches uncached
 eligible games for the selected date. Navigation/expansion only reads the shared
 SQLite cache. When `NHL_AUTOMATIC_ODDS_REFRESH_ENABLED` is on, today's eligible
-games are refreshed at 11:00, 15:00, and 18:00 Eastern. Seven requested markets
+games have scheduled refreshes at 11:00, 15:00, and 18:00 Eastern. Adaptive mode also refreshes individual games before puck drop. Seven requested markets
 across eight books cost at most seven credits per game. Only shots on goal and
 points include alternate markets. Standard assists, standard goals and anytime
 goalscorer remain available. Previously saved alternate prices remain readable.
@@ -706,11 +712,18 @@ Optional build/runtime settings:
   `api_keys` array enables moneylines, player props, and first-period odds.
 - `NHL_MANUAL_ODDS_REFRESH_ENABLED=false` disables manual odds refresh requests.
   The default is enabled.
-- `NHL_AUTOMATIC_ODDS_REFRESH_ENABLED=true` checks today's odds once a minute,
+- `NHL_FIRST_PERIOD_ODDS_ON_STARTUP=false` disables the one-time first-period
+  load at backend startup. It defaults to enabled, including before 11:00 Eastern,
+  and works independently of scheduled refreshes.
+- `NHL_ODDS_REFRESH_MODE=adaptive` selects [adaptive odds scheduling](docs/adaptive-odds.md)
+  when automatic refresh is enabled. Set `NHL_ODDS_TARGET_UTILIZATION=0.825`
+  for the standard monthly target and `NHL_ODDS_MEMORY_LIMIT_MB=512` on Render.
+  Visible tabs check cached versions once per minute and on focus.
+- `NHL_AUTOMATIC_ODDS_REFRESH_ENABLED=true` in legacy mode checks today's odds once a minute,
   refreshing moneylines + totals only when their 30-minute cache expires.
   First-period odds and player props refresh at 11:00, 15:00, and 18:00 Eastern.
-  On startup after a slot, only missing/outdated snapshots are fetched. Before
-  11:00 no automatic props or first-period calls are made. The default is off.
+  The scheduler skips snapshots already fetched since the last slot and does
+  not run props or first-period refreshes before 11:00. The scheduler defaults to off.
   Started games are not requested. Stanley Cup odds use the same key pool and ledger.
 - `NHL_ODDS_ADMIN_TOKEN` enables the hidden admin trigger (Alt+Shift+O).
   The panel requires this token, keeps it in memory only, and clears it on close.
@@ -719,7 +732,7 @@ Optional build/runtime settings:
   still observe the five-minute refresh cooldown, ten-minute failure backoff,
   and daily spending cap. Escape closes the panel.
 - `NHL_ODDS_DAILY_BUDGET` optionally overrides the automatic daily credit cap.
-  By default it allocates 90% of the pool's monthly allowance across the days
+  Legacy pacing allocates 90% of the pool's monthly allowance across the days
   of the month, reducing the cap further when remaining balance is low. Daily
   accounting and the monthly reset use UTC. Set to `0` to stop paid requests.
 
@@ -804,7 +817,9 @@ coverage. Hover a missing-value label for details.
 
 ### Odds refresh operations
 
-For the hosted refresh policy, keep these Render settings:
+Use the [Render rollout and rollback checklist](docs/adaptive-odds.md) for the
+adaptive scheduler, memory limits, credit forecast and laptop archive.
+For legacy scheduling use these settings:
 
 ```text
 NHL_AUTOMATIC_ODDS_REFRESH_ENABLED=true

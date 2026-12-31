@@ -1,3 +1,4 @@
+import { readOdds, useOddsVersions } from "./useOddsVersions";
 import { PriceTag } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -308,6 +309,23 @@ function useBoard(date: string, suggested: boolean) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
+  useOddsVersions(date, "props", true, async (ids, signal) => {
+    const initial = controller.current;
+    if (suggested) {
+      const body = await readOdds<BoardData & { suggestions: Suggestions }>("/api/props/suggested?date=" + date, signal);
+      if (!signal.aborted && initial === controller.current) setData(body);
+    } else {
+      for (const id of ids) {
+        const body = await readOdds<BoardData>(`/api/props?date=${date}&game_id=${id}`, signal);
+        if (signal.aborted || initial !== controller.current) return;
+        setData(prev => !prev ? prev : {
+          ...prev, games: { ...prev.games, ...body.games }, players: { ...prev.players, ...body.players },
+          books: { ...prev.books, ...body.books }, ranks: { ...prev.ranks, ...body.ranks },
+        });
+      }
+    }
+    if (!signal.aborted) setNow(Date.now());
+  });
   async function load(action = "read", game = "") {
     controller.current?.abort();
     const current = new AbortController();
@@ -350,7 +368,7 @@ function useBoard(date: string, suggested: boolean) {
     void load();
     return () => controller.current?.abort();
   }, [date, suggested]);
-  // Lock at the scheduled start even if the board stays open. No polling.
+  // Lock at scheduled start even when prices have not changed.
   const [now, setNow] = useState(Date.now);
   const data = useMemo(() => {
     if (!snapshot || !!snapshot.suggestions !== suggested) return undefined;

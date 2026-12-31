@@ -12,8 +12,8 @@ from .odds_client import OddsError, novig_limit, odds_client, odds_configured
 from .odds_config import REMOVED_BOOKMAKERS, market_params, odds_scope, movement_bookmakers
 from .stats import normalized_name, number
 from .game_totals import total_price, paired_totals, fair_over
-from . import openers
-from .odds_policy import MONEYLINE_TTL, refresh_due
+from . import openers, odds_archive
+from .odds_policy import INACTIVE_SCHEDULE_STATES, MONEYLINE_TTL, refresh_due
 
 
 def paired_moneylines(event, game):
@@ -206,26 +206,27 @@ class Moneylines:
                     db.execute('INSERT OR IGNORE INTO moneyline_movement VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                                (date, *key, quote['name'], fetched, fetched, *values))
 
-    async def refresh(self, date, force=False):
+    async def refresh(self, date, force=False, refresh_after=None):
         async with self.lock:
             cached = self.cached(date)
             if not cached['configured']:
                 return cached
             row = self.p.store.db.execute('SELECT body,fetched,attempted,error FROM moneyline_odds WHERE date=?', (date,)).fetchone()
             now = time.time()
-            if not refresh_due(row, MONEYLINE_TTL, force=force, now=now):
+            if not refresh_due(row, MONEYLINE_TTL, force=force, now=now, refresh_after=refresh_after):
                 return cached
             try:
                 schedule = await self.p.nhl(f'score/{date}', 600)
                 if schedule.data is None or schedule.stale:
                     raise ValueError('Schedule unavailable')
                 games = [g for g in schedule.data.get('games', [])
-                         if g.get('gameState') in ['FUT', 'PRE'] and g.get('gameScheduleState') not in ['PPD', 'CNCL']
+                         if g.get('gameState') in ['FUT', 'PRE'] and g.get('gameScheduleState') not in INACTIVE_SCHEDULE_STATES
                          and datetime.fromisoformat(g['startTimeUTC'].replace('Z', '+00:00')).timestamp() > now]
                 prices, totals, usage = {}, {}, None
                 scope = odds_scope()
                 tracked = movement_bookmakers()
                 movement = []
+                archive = []
                 fetched = now
                 if games:
                     start = datetime.fromisoformat(date).replace(tzinfo=ZoneInfo('America/New_York'))
@@ -248,6 +249,9 @@ class Moneylines:
                         if len(candidates) == 1:
                             event, game = candidates[0]
                             pairs = list(paired_moneylines(event, game))
+                            totals_rows = list(paired_totals(event, 'totals', scope['bookmakers']))
+                            if pairs or totals_rows:
+                                archive.append((game, {'h2h': pairs, 'totals': totals_rows}))
                             movement.extend((gid, q) for q in movement_quotes(event, pairs, tracked))
                             values = best_moneylines(pairs)
                             if values:
@@ -258,9 +262,14 @@ class Moneylines:
                 body = {'prices': prices, 'totals': totals, 'usage': usage, 'eligible_games': len(games),
                         'odds_scope': scope}
                 self.save_snapshot(date, body, fetched, now, movement)
+                with self.p.store.db as db:
+                    odds_archive.update(db, date, 'moneylines', 0, now, fetched)
+                    for game, quotes in archive:
+                        odds_archive.enqueue(db, fetched, 'moneylines', quotes, game)
             except (ValueError, KeyError, TypeError) as exc:
                 error = str(exc) if isinstance(exc, OddsError) else 'Odds quota exhausted' if time.time() < self.client.exhausted_until else 'Moneylines and totals unavailable; check configuration or provider availability'
                 self.p.store.db.execute('''INSERT INTO moneyline_odds VALUES(?,NULL,0,?,?)
                     ON CONFLICT(date) DO UPDATE SET attempted=excluded.attempted,error=excluded.error''', (date, now, error))
+                odds_archive.update(self.p.store.db, date, 'moneylines', 0, now, failed=True)
                 self.p.store.db.commit()
             return self.cached(date)

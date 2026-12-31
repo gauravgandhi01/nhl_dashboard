@@ -135,6 +135,6 @@ for (const width of [390, 1280]) {
     await page.getByRole("button", { name: "Next day" }).click();
     await expect(page.locator(".sp-empty")).toContainText("before puck drop");
     expect(requests).toContain("POST /api/props/suggested");
-    expect(requests.every((r) => ["POST /api/props/suggested", "GET /api/props"].includes(r))).toBeTruthy();
+    expect(requests.every((r) => ["POST /api/props/suggested", "GET /api/props", "GET /api/odds/versions"].includes(r))).toBeTruthy();
   });
 }

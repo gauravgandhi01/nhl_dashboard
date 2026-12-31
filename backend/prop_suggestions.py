@@ -212,15 +212,16 @@ async def settle(provider, now):
     await asyncio.gather(*(check(pick) for pick in pending))
 
 
-async def track(provider, data, rosters, players, appearances, ranks, summary_at):
+async def track(provider, data, rosters, players, appearances, ranks, summary_at, *, read_only=False):
     db = provider.store.db
     db.execute('''CREATE TABLE IF NOT EXISTS prop_suggestions (
         day TEXT NOT NULL, game_id INTEGER PRIMARY KEY, player_id INTEGER NOT NULL,
         snapshot TEXT NOT NULL, result TEXT, actual INTEGER, units REAL, UNIQUE(day, player_id))''')
     candidates, report = screen(data, rosters, players, appearances, ranks, summary_at, time.time())
-    if candidates:
-        record(db, candidates, time.time())
-    await settle(provider, time.time())
+    if not read_only:
+        if candidates:
+            record(db, candidates, time.time())
+        await settle(provider, time.time())
     picks = []
     for body, result, actual, units in db.execute(
             'SELECT snapshot,result,actual,units FROM prop_suggestions ORDER BY day DESC, game_id'):

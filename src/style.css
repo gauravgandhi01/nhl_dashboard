@@ -3068,3 +3068,8 @@ tr:hover td {
 .novig-tooltip b { margin-left: auto; font: 500 13px var(--mono); }
 .novig-tooltip strong { color: var(--green); font-size: 14px; }
 .novig-tooltip small { display: block; margin-top: 3px; color: #aab1ba; font-size: 11px; }
+
+.odds-admin { max-height: 80dvh; overflow-y: auto; }
+.odds-monitor { font-variant-numeric: tabular-nums; font-size: 12px; }
+.odds-monitor > div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--border); }
+.odds-monitor > div span:first-child { text-transform: capitalize; }

@@ -16,6 +16,13 @@ import {
   type Comparison,
 } from "./betStats";
 import { formatDate } from "./dates";
+import {
+  TrendFilters,
+  BreakdownControls,
+  dimensionLabel,
+  displayValue,
+  type TrendView,
+} from "./TrendFilters";
 
 type Drill = (filters: Criteria) => void;
 const record = (s: Stats) => [s.wins, s.losses, s.pushes].join("–");
@@ -200,7 +207,7 @@ function Groups({
   const [sort, setSort] = useState<keyof Group>("tickets");
   const [asc, setAsc] = useState(false);
   const columns: [keyof Group, string][] = [
-    ["label", group],
+    ["label", dimensionLabel(group)],
     ["tickets", "Tickets"],
     ["selections", "Picks"],
     ["wins", "W–L–P"],
@@ -243,7 +250,11 @@ function Groups({
             <tr key={g.label}>
               <td>
                 <button onClick={() => drill({ [group]: g.label })}>
-                  {group === "Book" ? <Sportsbook name={g.label} /> : g.label}{" "}
+                  {group === "Book" ? (
+                    <Sportsbook name={g.label} />
+                  ) : (
+                    displayValue(group, g.label)
+                  )}{" "}
                   {g.samples < min && (
                     <span
                       title={"Fewer than " + min + " distinct paid picks"}
@@ -397,10 +408,12 @@ function Compare({
   comparison: c,
   drill,
   rest,
+  team,
 }: {
   comparison: Comparison;
   drill: Drill;
   rest?: string;
+  team?: string;
 }) {
   const leaders = Object.entries(c.teams)
     .filter(([, [n]]) => n > 0)
@@ -410,7 +423,12 @@ function Compare({
     passed = c.simulated.passed;
   return (
     <>
-      <h2>First period over 1.5</h2>
+      <div className="b-row">
+        <h2>First period over 1.5</h2>
+        <small>
+          {team || "All teams"} · {rest || "All rest situations"}
+        </small>
+      </div>
       <p>
         Distinct games through {c.through} · {c.unresolved} unmatched tickets ·{" "}
         {c.missing} missing scores
@@ -432,9 +450,8 @@ function Compare({
         );
       })}
       <p>
-        All season singles. Only team and rest filters apply here. A game counts
-        once regardless of how many books you used. Other games may include
-        unresolved picks.
+        Only team and rest filters apply. Each game counts once. Other games may
+        include unmatched picks.
       </p>
       {leaders.length > 0 && (
         <>
@@ -538,37 +555,92 @@ function Models({ data, drill }: { data: Ledger; drill: Drill }) {
   );
 }
 
-export function Trends({ data, drill }: { data: Ledger; drill: Drill }) {
-  const [group, setGroup] = useState("Line"),
-    [filters, setFilters] = useState<Criteria>({});
-  const [min, setMin] = useState(10);
-  const [result, setResult] = useState<{
-    groups: Group[];
-    summary: Stats;
-    comparison: Comparison;
-  }>();
+function TrendSummary({ stats, open }: { stats: Stats; open: () => void }) {
+  return (
+    <div className="bt-summary" aria-label="Matching tickets" role="group">
+      <button
+        onClick={open}
+        disabled={!stats.tickets}
+        title="View matching tickets in History"
+      >
+        <small>
+          Tickets <ArrowUpRight size={12} />
+        </small>
+        <strong>{stats.tickets}</strong>
+        <small>{stats.selections} distinct picks</small>
+      </button>
+      <div>
+        <small>Paid profit</small>
+        <strong className={tone(stats.profit)}>
+          {cash(stats.profit, true)}
+        </strong>
+        <small>{cash(stats.risk)} risked</small>
+      </div>
+      <div>
+        <small>Paid ROI</small>
+        <strong className={tone(stats.roi)}>{percent(stats.roi)}</strong>
+        <small>{percent(stats.flat)} flat ROI</small>
+      </div>
+      <div>
+        <small>Paid record</small>
+        <strong>{record(stats)}</strong>
+        <small>{percent(stats.hit)} hit rate</small>
+      </div>
+    </div>
+  );
+}
+
+type Insights = {
+  groups: Group[];
+  summary: Stats;
+  comparison: Comparison;
+};
+export function Trends({
+  data,
+  drill,
+  view,
+  change,
+}: {
+  data: Ledger;
+  drill: Drill;
+  view: TrendView;
+  change: (view: TrendView) => void;
+}) {
+  const { group, filters } = view;
+  // The default hides small samples only on the unfiltered season table.
+  const minimum = view.minimum ?? (Object.keys(filters).length ? "" : "10");
+  const params = new URLSearchParams({
+    group,
+    filters: JSON.stringify(filters),
+  });
+  if (filters.Team) params.set("team", filters.Team);
+  if (filters.Rest) params.set("rest", filters.Rest);
+  const query = params.toString();
+  const [response, setResponse] = useState<{ query: string; body: Insights }>();
   const [failed, setFailed] = useState(false);
+  const result = response?.query === query ? response.body : undefined;
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({
-      group,
-      filters: JSON.stringify(filters),
-    });
-    if (filters.Team) params.set("team", filters.Team);
-    if (filters.Rest) params.set("rest", filters.Rest);
     setFailed(false);
-    setResult(undefined);
-    fetch("/api/bets/insights?" + params, { signal: controller.signal })
+    fetch("/api/bets/insights?" + query, { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw Error();
         return r.json();
       })
-      .then(setResult)
+      .then((body) => {
+        if (!controller.signal.aborted) setResponse({ query, body });
+      })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, [data, filters, group]);
+  }, [data, query]);
+  // A total can belong to two teams. Keep its other team from replacing an active team on drill-down.
+  const groups = (result?.groups ?? []).filter(
+    (g) => !filters[group] || filters[group] === g.label,
+  );
+  const visible = groups.filter((g) => g.samples >= Number(minimum));
+  const hidden = groups.length - visible.length;
   const legs = data.tickets
     .filter((t) => ["Parlay", "Round Robin"].includes(t.kind))
     .flatMap((t) => t.legs)
@@ -578,60 +650,72 @@ export function Trends({ data, drill }: { data: Ledger; drill: Drill }) {
     legGroups.set(l.market, (legGroups.get(l.market) || 0) + 1);
   return (
     <>
-      <section className="b-card">
-        <div className="b-row">
-          <h2>Explore your spots</h2>
-          <div className="b-filters">
-            <label>
-              Group by{" "}
-              <select value={group} onChange={(e) => setGroup(e.target.value)}>
-                {dimensions.map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Min. paid picks{" "}
-              <input
-                type="number"
-                min="0"
-                value={min}
-                onChange={(e) => setMin(Math.max(0, Number(e.target.value)))}
-              />
-            </label>
-          </div>
-        </div>
-        <Filters rows={data.tickets} filters={filters} change={setFilters} />
+      <section className="b-card bt-explore">
+        <TrendFilters rows={data.tickets} view={view} change={change} />
         {failed && (
-          <p className="b-warn">Breakdown unavailable. Refresh to retry.</p>
+          <p className="b-warn" role="alert">
+            Breakdown unavailable. Refresh to retry.
+          </p>
         )}
+        {result ? (
+          <TrendSummary stats={result.summary} open={() => drill(filters)} />
+        ) : (
+          !failed && (
+            <div className="bt-loading" role="status">
+              Updating totals…
+            </div>
+          )
+        )}
+        <BreakdownControls view={view} change={change} minimum={minimum} />
         {result && (
           <>
-            <p>
-              {result.summary.tickets} tickets ·{" "}
-              {cash(result.summary.profit, true)} paid profit ·{" "}
-              {percent(result.summary.roi)} ROI
-            </p>
-            <Groups
-              group={group}
-              items={result.groups.filter((g) => g.samples >= min)}
-              drill={(f) => drill({ ...filters, ...f })}
-              min={Math.max(10, min)}
-            />
-            <Notes min={Math.max(10, min)} />
-            <p>
-              Set the minimum to 0 to see all groups. Team totals and sides use
-              the selected team. Game totals count for both teams. Recent form
-              compares prior five and ten game averages for the prop stat.
-            </p>
+            {visible.length > 0 ? (
+              <Groups
+                group={group}
+                items={visible}
+                drill={(f) => drill({ ...filters, ...f })}
+              />
+            ) : !groups.length ? (
+              <p>
+                {result.summary.tickets
+                  ? "No " +
+                    group.toLowerCase() +
+                    " data for these tickets. Choose another grouping."
+                  : "No matching tickets. Try clearing a filter."}
+              </p>
+            ) : null}
+            {hidden > 0 && (
+              <div className="b-row bt-hidden">
+                <small>
+                  {hidden} {hidden === 1 ? "row" : "rows"} below the minimum ·
+                  Totals include all matching tickets
+                </small>
+                <button onClick={() => change({ ...view, minimum: "" })}>
+                  Show all {groups.length}{" "}
+                  {groups.length === 1 ? "row" : "rows"}
+                </button>
+              </div>
+            )}
+            <details className="bt-notes">
+              <summary>How these numbers work</summary>
+              <Notes />
+              <p>
+                The row minimum counts distinct settled paid picks. Filtered
+                views show all rows by default. Team totals and sides use the
+                selected team. Game totals count for both teams. Recent form
+                compares the prior five and ten game averages for the prop stat.
+              </p>
+            </details>
           </>
         )}
       </section>
+      <h2 className="bt-season">Season insights</h2>
       <div className="b-split">
         <section className="b-card">
           {result && (
             <Compare
               comparison={result.comparison}
+              team={filters.Team}
               drill={drill}
               rest={filters.Rest}
             />

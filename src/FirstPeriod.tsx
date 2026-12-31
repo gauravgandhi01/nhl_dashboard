@@ -1,3 +1,4 @@
+import { readOdds, useOddsVersions, type OddsStamp } from "./useOddsVersions";
 import { PriceTag, sideQuote, type Limits } from "./PriceTag";
 import { CardHeader, useFlagSettings } from "./CardFlags";
 import { matchupFlags, type FlagSide, type FlagSettings } from "./matchupFlags";
@@ -98,6 +99,7 @@ type Price = Market & Limits<"over" | "under"> & {
   under_effective?: number;
 };
 type Odds = {
+  game_updates?: Record<string, OddsStamp>;
   prices: Record<string, Price>;
   status: string;
   configured: boolean;
@@ -228,6 +230,13 @@ function useOdds(date: string) {
       });
     return () => controller.abort();
   }, [date]);
+  useOddsVersions(date, "first-period", true, async (_, signal) => {
+    const body = await readOdds<Odds>("/api/first-period/odds?date=" + date, signal);
+    if (!signal.aborted && !busy) {
+      setOdds(body);
+      setError(null);
+    }
+  });
   const load = async () => {
     setBusy(true);
     setError(null);
@@ -259,6 +268,15 @@ function Logo({ team }: { team: Team }) {
   );
 }
 const playable = (game: Game) => !["PPD", "CNCL", "CANCELED", "CANCELLED"].includes(game.schedule_state);
+
+function PriceTime({ odds, game }: { odds: Odds | null; game: Game }) {
+  const update = odds?.game_updates?.[game.id];
+  if (!update?.fetched) return null;
+  const locked = !["FUT", "PRE"].includes(game.state) || Date.parse(game.start) <= Date.now();
+  return <small className={update.stale && !locked ? "warning" : "muted"}>
+    {locked ? "Pregame snapshot" : update.stale ? "Stale odds" : "Saved"} {timestamp(new Date(update.fetched * 1000).toISOString())}
+  </small>;
+}
 
 function visiblePrice(odds: Odds | null, game: Game) {
   const price = odds?.prices[String(game.id)];
@@ -575,6 +593,7 @@ function PeriodCard({
       {playable(m.game) && (
         <div className="fp-card-footer">
           <PriceLine price={price} />
+          {price && <PriceTime odds={odds} game={m.game} />}
           {showProjection && m.projection && <ProjectionStrip forecast={m.projection} />}
         </div>
       )}
@@ -1245,7 +1264,10 @@ function PeriodContent({
                   ))}
                 </div>
                 {playable(match.game) && (
-                  <PriceLine price={market} />
+                  <>
+                    <PriceLine price={market} />
+                    {market && <PriceTime odds={odds} game={match.game} />}
+                  </>
                 )}
                 <section className="fp-h2h">
                   <div className="section-heading">

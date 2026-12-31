@@ -336,3 +336,137 @@ test("Sportsbook logos fit the existing book label and fall back to sheet text",
   ).toBeVisible();
   await expect(marks).toHaveCount(books.length - 1);
 });
+
+for (const width of [1280, 375]) {
+  test(
+    "Trends separates matching tickets, row groups and sample size at " + width,
+    async ({ page }) => {
+      const tickets = [
+        {
+          ...ticket,
+          result: "W",
+          dims: {
+            ...ticket.dims,
+            Month: ["2026-12"],
+            Team: ["MIN"],
+            Player: ["Alex Smith"],
+            Rest: ["Rested"],
+            Status: ["W"],
+          },
+        },
+        {
+          ...pending,
+          pick: "Game O6.5",
+          dims: {
+            Market: ["Game total"],
+            Line: ["Game total O6.5"],
+            Month: ["2026-12"],
+            Team: ["MIN", "SJS"],
+            Rest: ["Back-to-back"],
+            Status: ["L"],
+          },
+        },
+      ];
+      await page.setViewportSize({ width, height: 900 });
+      await page.route("**/api/bets", (route) =>
+        route.fulfill({
+          json: { ...ledger, tickets, totals: { ...stats, opened: 0 } },
+        }),
+      );
+      await page.route("**/api/bets/insights?*", (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        const filters: Record<string, string> = JSON.parse(
+          params.get("filters")!,
+        );
+        const group = params.get("group")!;
+        const selected = tickets
+          .map((t) => t.dims as Record<string, string[]>)
+          .filter((d) =>
+            Object.entries(filters).every(([k, v]) => d[k]?.includes(v)),
+          );
+        const labels = [...new Set(selected.flatMap((d) => d[group] || []))];
+        return route.fulfill({
+          json: {
+            summary: {
+              ...stats,
+              tickets: selected.length,
+              profit: 10000 * selected.length,
+            },
+            groups: labels.map((label) => ({ ...stats, label })),
+            comparison: {
+              teams: {},
+              through: date,
+              unresolved: 0,
+              missing: 0,
+              selected: [1, 1],
+              passed: [0, 1],
+              simulated: { selected: { n: 0 }, passed: { n: 0 } },
+            },
+          },
+        });
+      });
+      await page.goto("/bets?view=trends");
+      const summary = page.getByRole("group", { name: "Matching tickets" });
+      const rows = page.locator(".bt-explore tbody tr");
+      const sample = page.getByRole("spinbutton");
+      const mobileToggle = page.getByRole("button", { name: /Filter tickets/ });
+      await expect(summary).toContainText("+$200.00");
+      await expect(
+        page.getByRole("button", { name: "Show all 2 rows" }),
+      ).toBeVisible();
+      if (width === 375) await mobileToggle.click();
+      await page.getByLabel("Market", { exact: true }).selectOption("Shots");
+      await expect(summary).toContainText("+$100.00");
+      await expect(rows).toHaveCount(1);
+      await expect(sample).toHaveValue("");
+      await expect(
+        page.getByLabel("Line", { exact: true }).locator("option"),
+      ).toHaveText(["All", "Shots O2.5"]);
+      await page.getByRole("button", { name: /More filters/ }).click();
+      await page.getByLabel("Rest", { exact: true }).selectOption("Rested");
+      await expect(
+        page.getByLabel("Result", { exact: true }).locator("option"),
+      ).toHaveText(["All", "Win"]);
+      await page.getByRole("button", { name: /More filters/ }).click();
+      await expect(
+        page.getByRole("button", { name: "Remove Rest filter" }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Remove Rest filter" }).click();
+      await page
+        .getByRole("combobox", { name: "Group rows by" })
+        .selectOption("Player");
+      await expect(rows).toContainText("Alex Smith");
+      await sample.fill("5");
+      await expect(rows).toHaveCount(0);
+      await expect(summary).toContainText("+$100.00");
+      await page.getByRole("button", { name: "Show all 1 row" }).click();
+      await rows.getByRole("button", { name: /Alex Smith/ }).click();
+      await expect(page.locator(".b-pick")).toHaveCount(1);
+      await page.getByRole("button", { name: "Trends & Spots" }).click();
+      if (width === 375) await mobileToggle.click();
+      await expect(page.getByLabel("Market", { exact: true })).toHaveValue(
+        "Shots",
+      );
+      await expect(
+        page.getByRole("combobox", { name: "Group rows by" }),
+      ).toHaveValue("Player");
+      await page.getByRole("button", { name: "Clear all filters" }).click();
+      await expect(summary).toContainText("+$200.00");
+      await page.getByLabel("Team", { exact: true }).selectOption("MIN");
+      await page
+        .getByRole("combobox", { name: "Group rows by" })
+        .selectOption("Team");
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText("MIN");
+      if (width === 375) {
+        await mobileToggle.click();
+        await expect(
+          page.getByRole("button", { name: "Remove Team filter" }),
+        ).toBeVisible();
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+    },
+  );
+}

@@ -1,3 +1,4 @@
+import { readOdds, useOddsVersions } from "./useOddsVersions";
 import { PriceTag, sideQuote, type Limits } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { formatTimestamp } from "./dates";
@@ -64,6 +65,10 @@ export function useMoneylines(date: string, startedIds: string | null) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
+  useOddsVersions(date, "moneylines", true, async (_, signal) => {
+    const result = await readOdds<Odds>("/api/odds/moneyline?date=" + date, signal);
+    if (!signal.aborted && !controller.current) setData(result);
+  });
   const previousStart = useRef<{ date: string; ids: string | null } | null>(null);
   const request = useCallback(async (post: boolean) => {
     if (!post && controller.current && !controller.current.signal.aborted) return;

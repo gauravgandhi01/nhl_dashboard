@@ -1,3 +1,4 @@
+import { readOdds, useOddsVersions } from "./useOddsVersions";
 import { PriceTag } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { formatTimestamp } from "./dates";
@@ -36,6 +37,7 @@ export type PropPlayer = {
 type PropGame = {
   game_id: number;
   eligible: boolean;
+  start?: string;
   status: string;
   retrieved_at: string | null;
   error: string | null;
@@ -150,6 +152,14 @@ export function usePlayerProps(date: string, gameId?: number, enabled = true) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
+  useOddsVersions(date, "props", enabled, async (ids, signal) => {
+    const initial = controller.current;
+    for (const id of ids) {
+      const body = await readOdds<PropData>(`/api/player-props?date=${date}&game_id=${id}`, signal);
+      if (!signal.aborted && initial === controller.current) setData(prev => prev && prev.date === date
+        ? { ...prev, games: { ...prev.games, ...body.games } } : prev);
+    }
+  }, gameId);
   const request = async (refresh = false, target = gameId) => {
     controller.current?.abort();
     const current = new AbortController();
@@ -186,6 +196,19 @@ export function usePlayerProps(date: string, gameId?: number, enabled = true) {
     if (enabled) void request();
     return () => controller.current?.abort();
   }, [date, gameId, enabled]);
+  useEffect(() => {
+    if (!enabled || !data) return;
+    const starts = Object.values(data.games).filter(g => g.eligible && g.start)
+      .map(g => Date.parse(g.start!)).filter(Number.isFinite);
+    if (!starts.length) return;
+    const timer = window.setTimeout(() => {
+      setData(prev => !prev ? prev : { ...prev, games: Object.fromEntries(
+        Object.entries(prev.games).map(([id, g]) => [id, g.start && Date.parse(g.start) <= Date.now()
+          ? { ...g, eligible: false } : g]),
+      ) });
+    }, Math.min(2147483647, Math.max(0, Math.min(...starts) - Date.now() + 100)));
+    return () => window.clearTimeout(timer);
+  }, [data, enabled]);
   return {
     data: enabled && data?.date === date ? data : null,
     busy,
@@ -218,6 +241,7 @@ export function PropsControls({
   const games = Object.values(state.data?.games || {}).filter(
     (g) => gameId == null || g.game_id === gameId,
   );
+  const updated = games.map(g => g.retrieved_at).filter((v): v is string => !!v).sort().at(-1);
   const unmatched = games.reduce(
     (n, g) => n + (g.unmatched_names?.length || 0),
     0,
@@ -236,6 +260,10 @@ export function PropsControls({
           {message}
         </span>
       )}
+      {!message && updated && <span className="muted">
+        {games.some(g => g.eligible) ? "Odds saved" : "Pregame snapshot"} {stamp(updated)}
+        {games.some(g => g.eligible && g.status === "stale") && " · Stale prices"}
+      </span>}
       {showAliases && unmatched > 0 && (
         <span
           className="warning"
