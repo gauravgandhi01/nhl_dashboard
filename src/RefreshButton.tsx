@@ -28,7 +28,7 @@ export function RefreshButton({
 }
 
 export function RefreshMenu({ stats, goalieDate, className = "", children }: {
-  stats?: Action;
+  stats?: Action & { label?: string };
   goalieDate?: string;
   className?: string;
   children?: ReactNode;

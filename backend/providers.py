@@ -216,6 +216,8 @@ def starter_for(game, rows):
         for side in ['away', 'home']:
             name = row.get(f'{side}GoalieName')
             status = row.get(f'{side}NewsStrengthName') or 'Unconfirmed'
+            if status == 'Probable':
+                status = 'Likely'
             if status not in ['Confirmed', 'Likely', 'Unconfirmed']:
                 status = 'Unconfirmed'
             empty[side] = {'name': name, 'status': status if name else 'Unknown',

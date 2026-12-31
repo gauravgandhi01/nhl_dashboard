@@ -579,10 +579,44 @@ at full weight corresponds to about three percentage points of estimated edge.
 The score is a ranking, not a win probability or a guarantee of selection.
 
 An asterisk indicates reduced weight. Thin markets, limited history, missing
-context, older data, zero reported liquidity or an outlying price pull the
+context, older data or an outlying price pull the
 score toward 50. The strongest reduction applies once. Without paired books,
 the selected net price anchors the estimate and contributes zero price points.
 A dash means neither a paired market nor any prior decisions were available.
+
+**Novig liquidity.** Best odds, board scores and Suggested require a verified
+potential net win of at least $150 on the exact outcome. The estimate multiplies
+the reported amount available by the unrounded after-fee decimal price minus one.
+Both sides must pass for that book to influence consensus. Smaller and unknown
+sizes are visible in All books or the Novig filter for comparison. Hover or
+focus the price for the saved size and estimated maximum net win. Available
+size can change after capture. Earlier paper picks keep their original evidence.
+
+**Additional factors.** The board and new Suggested picks share these inputs.
+Adjustments below are for overs and reverse for unders. Missing inputs contribute zero.
+
+- Shots use MoneyPuck individual attempts per 60 minutes in the last five
+  appearances versus the preceding 15. Require four and ten usable games
+  respectively. A 25% change moves the estimate by one percentage point,
+  capped there to limit the influence of short streaks.
+- Goals, assists and points use estimated team scoring. From the latest
+  pregame snapshot of tracked books within an hour, take the median total
+  and median win probability after removing each paired moneyline's margin.
+  These historical quotes lack size, so Novig is excluded. Team goals equal
+  half the game total plus 3.111053 times the team's win probability above
+  0.50. Use an even split when only the total is available. Each goal above
+  or below the training mean of 3.046303 moves the estimate one percentage
+  point, capped at one. This is a derived estimate, not a quoted team total.
+- Only confirmed or likely/probable opposing starters in a Daily Faceoff
+  report under 20 minutes old qualify. **Refresh → Starting goalies** checks
+  the report without odds credits. Match team and name to a unique NHL ID
+  and use that goalie's earlier regular-season games with both NHL ice time
+  and MoneyPuck goals saved above expected. Require 180 minutes, shrink
+  toward zero with ten equivalent games, and subtract two percentage points
+  per adjusted goal saved per 60 minutes, capped at ±0.75. Halve the effect
+  for likely starters and halve it again when a market estimate is present.
+
+Run `python -m backend.backtest_team_totals` for the [offline evaluation](docs/prop-projections.md).
 
 ### Suggested props
 

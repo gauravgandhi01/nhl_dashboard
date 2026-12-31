@@ -12,12 +12,12 @@ function fixture(): BoardData {
             "player_shots_on_goal",
             2.5,
             [
-              ["novig", "over", price, price, false],
-              ["novig", "under", -110, -110, false],
+              ["novig", "over", price, price, false, 2500],
+              ["novig", "under", -110, -110, false, 2500],
               ["fd", "over", 120, 120, true],
             ],
           ],
-          ["player_shots_on_goal_alternate", 3.5, [["novig", "over", 200, 200, false]]],
+          ["player_shots_on_goal_alternate", 3.5, [["novig", "over", 200, 200, false, 2500]]],
         ],
         anytime: [["player_goal_scorer_anytime", null, [["fd", "yes", 135, 135, false]]]],
         goals: [
@@ -25,8 +25,8 @@ function fixture(): BoardData {
             "player_goals",
             0.5,
             [
-              ["novig", "over", 150, 150, false],
-              ["novig", "under", -200, -200, false],
+              ["novig", "over", 150, 150, false, 2500],
+              ["novig", "under", -200, -200, false, 2500],
             ],
           ],
         ],
@@ -35,7 +35,7 @@ function fixture(): BoardData {
             "player_points",
             1,
             [
-              ["novig", "over", 150, 150, false],
+              ["novig", "over", 150, 150, false, 2500],
               ["fd", "under", -200, -200, false],
             ],
           ],
@@ -99,6 +99,7 @@ test("Novig liquidity follows the displayed prop side without another odds reque
     return route.fulfill({json:data});
   });
   await page.goto("/props?date=" + date);
+  await page.getByLabel("Sportsbook").selectOption("novig");
   await page.getByLabel("Line", {exact:true}).selectOption("all");
   const tip = page.getByRole("tooltip");
   for (const width of [1440, 375]) {
@@ -107,6 +108,8 @@ test("Novig liquidity follows the displayed prop side without another odds reque
     const prices = mainRow.locator(".pb-price [data-novig]");
     await prices.first().hover();
     await expect(tip).toContainText("$74.25");
+    await expect(tip).toContainText("Est. max net win $61.88");
+    await expect(mainRow.locator('[data-label="Score"]')).toHaveText("Size");
     await expect(tip).toContainText("3:05 PM ET");
     const box = (await tip.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
@@ -130,7 +133,7 @@ function scoredBoard() {
     ["fd", "over", -110, -110, false], ["fd", "under", -110, -110, false],
     ["a", "over", -110, -110, false], ["a", "under", -110, -110, false],
     ["b", "over", -110, -110, false], ["b", "under", -110, -110, false],
-    ["novig", "over", 125, 110, false],
+    ["novig", "over", 125, 110, false, 2500],
   ];
   return data;
 }
@@ -163,6 +166,44 @@ test("score uses net selected price, independent consensus, disjoint samples and
   expect(empty.score).toBeNull();
 });
 
+test("Novig size uses the net win on each side and thin offers stay comparison-only", () => {
+  const data = scoredBoard();
+  const offers = data.games[123].frames.at(-1)!.prices[18].shots[0][2];
+  const q = offers.at(-1)!;
+  q[2] = 210;
+  q[3] = 200;
+  offers.push(["novig", "under", -190, -200, false, 300]);
+  const row = (book = "") => buildRows(data, "shots", "over", book)[0];
+  for (const size of [undefined, 0, 74.99]) {
+    q[5] = size;
+    expect(row().quote.bookmaker).not.toBe("novig");
+    expect(row().fair.n).toBe(3);
+    expect(row("novig").score).toBeNull();
+    expect(row().offers.find(o => o.book === "novig")!.over!.price).toBe(210);
+  }
+  q[5] = 75;
+  expect(row().quote.bookmaker).toBe("novig");
+  expect(row().fair.n).toBe(4);
+  offers.at(-1)![5] = 299.99;
+  expect(row().fair.n).toBe(3);
+  expect(row().under?.bookmaker).not.toBe("novig");
+});
+
+test("attempts affect shots only and scoring factors reverse for unders", () => {
+  const data = scoredBoard();
+  const points = () => buildRows(data, "points", "under", "fd")[0].score!;
+  const shots = () => buildRows(data, "shots", "over", "")[0].score!;
+  const before = shots().value;
+  data.players[18].context = {
+    attempts: {recent: 20, baseline: 16, delta: 1},
+    team: {total: 6, goals: 3.5, win: 0.65, delta: 0.45},
+    goalie: {name: "Test Goalie", status: "Likely", gsax60: .3, delta: -.1},
+  };
+  expect(shots().value).toBe(before + 5);
+  expect(shots().factors.map(f => f[0])).toEqual(["Attempts/60"]);
+  expect(points().factors.map(f => f[1])).toEqual([-.45, .1]);
+});
+
 test("score controls stay local and keep the score in the hit-rate row on mobile", async ({ page }) => {
   const requests: string[] = [];
   await page.route("**/api/**", route => {
@@ -191,6 +232,36 @@ test("score controls stay local and keep the score in the hit-rate row on mobile
   const top = (label: string) => page.locator(`.pb-row [data-label="${label}"]`).evaluate(el => el.getBoundingClientRect().top);
   expect(await top("Score")).toBe(await top("Season"));
   expect(requests).toEqual(["GET /api/props"]);
+});
+
+test("starting-goalie refresh reloads scoring detail without requesting odds", async ({page}) => {
+  const calls: string[] = [];
+  let checked = false;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    calls.push(route.request().method() + " " + path);
+    if (path === "/api/starting-goalies/refresh") {
+      checked = true;
+      return route.fulfill({json: {status: "available"}});
+    }
+    const data = scoredBoard();
+    if (checked) data.players[18].context = {
+      team: {total: 6.5, win: .6, goals: 3.56, delta: .51},
+      goalie: {name: "Confirmed Starter", status: "Confirmed", gsax60: .4, delta: -.2},
+    };
+    return route.fulfill({json: data});
+  });
+  await page.goto("/props?date=" + date);
+  await page.getByRole("button",{name:"Points", exact:true}).click();
+  await page.locator(".pb-row").first().click();
+  await expect(page.locator(".pb-score-detail")).toContainText("No fresh game total");
+  await expect(page.locator(".pb-score-detail")).toContainText("No eligible starter data");
+  await page.getByRole("button",{name:"Refresh",exact:true}).click();
+  await page.getByRole("button",{name:"Refresh starting goalies from Daily Faceoff"}).click();
+  const detail = page.locator(".pb-score-detail");
+  await expect(detail).toContainText("Confirmed Starter");
+  await expect(detail).toContainText("3.56 est. · 6.5 total");
+  expect(calls).toEqual(["GET /api/props", "POST /api/starting-goalies/refresh", "GET /api/props"]);
 });
 
 test("movement stays on the same side, line and selected book", () => {
@@ -227,14 +298,14 @@ test("the minimum applies to either side, every book, alternates and historical 
   const game = data.games["123"];
   game.eligible = false;
   const frames = game.frames;
-  frames[0].prices["18"].shots[0][2][0] = ["novig", "over", -1600, -1600, false];
+  frames[0].prices["18"].shots[0][2][0] = ["novig", "over", -1600, -1600, false, 2500];
   const latest = frames.at(-1)!.prices["18"];
   latest.shots[0][2] = [
-    ["novig", "over", -1500, -1500, false],
-    ["novig", "under", -1501, -1501, false],
+    ["novig", "over", -1500, -1500, false, 2500],
+    ["novig", "under", -1501, -1501, false, 2500],
     ["fd", "over", -1450, -1510, false],
   ];
-  latest.shots[1][2] = [["novig", "over", -2000, -2000, false]];
+  latest.shots[1][2] = [["novig", "over", -2000, -2000, false, 2500]];
   const rows = buildRows(data, "shots", "over", "");
   expect(rows).toHaveLength(1);
   expect(rows[0].quote.price).toBe(-1500);
@@ -244,7 +315,7 @@ test("the minimum applies to either side, every book, alternates and historical 
   expect(rows[0].observations.map((o) => o.quote.price)).toEqual([100, -1500]);
   expect(buildRows(data, "shots", "over", "fd")).toHaveLength(0);
   expect(buildRows(data, "shots", "under", "")).toHaveLength(0);
-  latest.goals[0][2] = [["novig", "over", -1700, -1700, false]];
+  latest.goals[0][2] = [["novig", "over", -1700, -1700, false, 2500]];
   latest.anytime[0][2] = [["fd", "yes", 1600, 1600, true]];
   expect(buildRows(data, "scorer", "over", "")[0].quote.price).toBe(1600);
 });

@@ -6,11 +6,13 @@ import { american, type Quote } from "./PlayerProps";
 import { PriceTag } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { TeamLogo } from "./TeamLogo";
-import { implied, type BoardGame } from "./propBoard";
+import { minimumWin } from "./propLiquidity";
+import { implied, projectionFactors, type BoardGame, type PropContext } from "./propBoard";
 import "./suggestedProps.css";
 
 const labels = { shots: "Shots", points: "Points", goals: "Goals", assists: "Assists" };
 type Pick = {
+  context?: PropContext;
   day: string;
   game_id: number;
   away: string;
@@ -181,6 +183,9 @@ function PickCard({ pick: p, game }: { pick: Pick; game?: BoardGame }) {
           <strong>{pct(p.estimate)}</strong> vs {pct(threshold)}
         </div>
       </div>
+      {projectionFactors(p.context, p.market === "shots", p.side).map(([name, delta, detail]) => (
+        <p key={name}>{name} · {detail} · {delta > 0 ? "+" : ""}{delta.toFixed(2)} pp</p>
+      ))}
     </article>
   );
 }
@@ -347,9 +352,14 @@ export function SuggestedProps({
             add up to 1.5 percentage points.
           </p>
           <p>
+            Shots also use attempts per 60 minutes. Scoring markets use team goals estimated from game
+            totals and moneylines, and opposing goalie performance for confirmed or likely starters.
+            Missing inputs are skipped.
+          </p>
+          <p>
             The estimate must beat the after-fee break-even rate by at least 3 percentage points. These
             estimates are uncalibrated. The latest edge uses the original estimate and latest saved net odds.
-            Novig includes the pregame taker fee. The paper record keeps the original line and price, excludes
+            Novig requires liquidity to win ${minimumWin} after the pregame taker fee. The paper record keeps the original line and price, excludes
             voids and never adds past picks.
           </p>
         </details>

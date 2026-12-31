@@ -2,9 +2,11 @@ import { useEffect, useId, useState, type HTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { formatTimestamp } from "./dates";
 import { Sportsbook } from "./Sportsbook";
+import { maxNetWin } from "./propLiquidity";
 
 type Quote = {
   bookmaker?: string;
+  market?: string;
   book?: string;
   price: number;
   effective_price?: number | null;
@@ -96,13 +98,14 @@ function NovigPrice({
   }, [anchor]);
 
   const value = quote.bet_limit;
+  const win = quote.market?.startsWith("player_") ? maxNetWin(quote) : null;
   const amount =
     value != null && Number.isFinite(value) && value >= 0
       ? dollars.format(value)
       : null;
   const price = Math.round(quote.effective_price ?? quote.price);
   const odds = (price > 0 ? "+" : "") + price;
-  const above = anchor && anchor.top > 135;
+  const above = anchor && anchor.top > 155;
   return (
     <Tag
       tabIndex={0}
@@ -139,6 +142,7 @@ function NovigPrice({
             {amount ? (
               <>
                 <strong>{amount}</strong> available at this price
+                {win != null && <small>Est. max net win {dollars.format(win)}</small>}
               </>
             ) : (
               "Liquidity unavailable"

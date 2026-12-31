@@ -1,3 +1,4 @@
+import { eligibleSize, minimumWin } from "./propLiquidity";
 import { readOdds, useOddsVersions } from "./useOddsVersions";
 import { PriceTag } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
@@ -184,6 +185,7 @@ function Trend({ row, compact = false }: { row: BoardRow; compact?: boolean }) {
 }
 function ScoreBadge({ row }: { row: BoardRow }) {
   const { score } = row;
+  if (!eligibleSize(row.quote)) return <span className="warning" title={"Insufficient or unknown size to win $" + minimumWin + " net"}>Size</span>;
   if (!score) return <span title="No paired price or prior decisions">—</span>;
   const { value, limits } = score;
   const band = value >= 65 ? "high" : value >= 55 ? "positive" : value <= 35 ? "low" : value <= 45 ? "negative" : "neutral";
@@ -197,6 +199,7 @@ function ScoreBadge({ row }: { row: BoardRow }) {
 
 function ScoreDetail({ row }: { row: BoardRow }) {
   const { score, player, season, last10 } = row;
+  if (!eligibleSize(row.quote)) return <p className="pb-no-score">Comparison only · Novig needs enough verified liquidity to win ${minimumWin} after fees.</p>;
   if (!score) return <p className="pb-no-score">Score unavailable without a paired price or prior decisions.</p>;
   const clock = (seconds: number) =>
     Math.floor(Math.round(seconds) / 60) + ":" + String(Math.round(seconds) % 60).padStart(2, "0");
@@ -208,7 +211,14 @@ function ScoreDetail({ row }: { row: BoardRow }) {
     ["Last 10", last10.n ? score.form : null, last10.hits + "/" + last10.n + " hits"],
     ["Matchup", score.matchup, row.opponent + (row.defense?.rank ? " #" + row.defense.rank : "")],
     ["Ice time", score.usage, ice ? clock(ice.recent) + " vs " + clock(ice.baseline) : "L5 vs prior 15"],
+    ...score.factors,
   ];
+  if (row.market === "shots" && !player.context?.attempts)
+    factors.push(["Attempts/60", null, "Insufficient coverage"]);
+  if (row.market !== "shots" && row.game.eligible) {
+    if (!player.context?.team) factors.push(["Team goals", null, "No fresh game total"]);
+    if (!player.context?.goalie) factors.push(["Goalie", null, "No eligible starter data"]);
+  }
   return (
     <div className="pb-score-detail">
       <div>
@@ -332,7 +342,7 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
               return (
                 <PriceTag quote={q}
                   key={s}
-                  className={q && row[s]?.bookmaker === o.book ? "positive" : ""}
+                  className={q && !eligibleSize(q) ? "warning" : q && row[s]?.bookmaker === o.book ? "positive" : ""}
                   title={q ? "After fees " + american(Math.round(q.effective_price ?? q.price)) : ""}
                 >
                   {q ? american(propPrice(q)) : "—"}
@@ -351,8 +361,11 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
               " for the " +
               row.side +
               "."
-            : "No two-sided market for this line."}
+            : "No qualifying two-sided market for this line."}
         </p>
+        {row.offers.some(o => [o.over, o.under].some(q => q && !eligibleSize(q))) && (
+          <p>Amber · Novig size below ${minimumWin} net win or unknown. Comparison only.</p>
+        )}
       </section>
     </div>
   );
@@ -592,14 +605,18 @@ function Board({ date }: { date: string }) {
             )}
           </p>
         </div>
-        <RefreshMenu className="pb-actions">
-          <RefreshButton
-            label="Read cache" ariaLabel="Read cache"
-            description="Reload saved odds and stats without spending odds credits"
-            busy={busy === "read"}
-            disabled={!!busy}
-            onClick={() => void load()}
-          />
+        <RefreshMenu
+          key={suggested ? "suggested" : "board"}
+          className="pb-actions"
+          goalieDate={eligible ? date : undefined}
+          stats={{
+            label: "Read cache",
+            ariaLabel: "Read cache",
+            description: "Reload saved odds and stats without spending odds credits",
+            busy: !!busy,
+            onClick: () => void load(),
+          }}
+        >
           {(!!toUpdate || (suggested && !!data?.suggestions?.priced && !data.suggestions.ranks_ready)) && (
             <RefreshButton
               label={suggested ? "NHL stats" : `NHL logs (${toUpdate})`}
@@ -780,20 +797,27 @@ function Board({ date }: { date: string }) {
             Scores are a ranking aid. Suggested applies additional checks before saving a pick.
           </p>
           <p>
+            Shots include attempts per 60 minutes over the last five games versus the prior 15.
+            Goals, assists and points use estimated team goals from the game total and moneylines,
+            plus goals saved above expected per 60 for confirmed or likely opposing starters.
+            Reports expire after 20 minutes and game totals after one hour. Missing factors are skipped.
+          </p>
+          <p>
             Hit rates count regular-season appearances before {data?.cutoff || date}. Pushes and missing
             values are excluded. Small samples keep their actual size. These are historical results, not
             forecasts.
           </p>
           <p>
             Prices shorter than {american(minimumOdds)} before or after fees are excluded.
-            Novig prices include the pregame taker fee. Hover for the raw quote.
+            Novig prices include the pregame taker fee. Best odds and scores require enough liquidity
+            to win ${minimumWin} net. Both sides must qualify for Novig to influence no-vig. Hover to see size.
             Best odds favor fresh quotes, then the highest payout after fees. Implied
             uses the displayed American price. No-vig is the median across books after removing the margin
             from each matching pair.
           </p>
           <p>
             Move compares the same side and line at one sharp book, in percentage points since first seen.
-            Choose a sportsbook to isolate it. Best odds include all available books. A lock marks a saved
+            Choose a sportsbook to isolate it. A lock marks a saved
             price after puck drop.
           </p>
           <p>

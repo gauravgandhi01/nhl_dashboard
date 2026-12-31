@@ -7,6 +7,7 @@ from .player_props import VERSION, timestamp, encode_game
 from .odds_config import movement_bookmakers
 from .prop_history import history, meets_minimum, price_frame
 from .prop_suggestions import ice_time, track
+from .prop_context import attempt_trend, scoring_context
 from .providers import WEB, object_json
 from .service import appearance_series, average, skater_appearances, today_et
 from .stats import league_ranks, number, season_for_date
@@ -37,6 +38,7 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
     season = season_for_date(date)
     books, players, targets, teams = {}, {}, set(), set()
     shot_players = set()
+    fixtures = []
     rosters, appearances = {}, {}
     for gid, raw in data['games'].items():
         game = service.cached(raw) if encode else raw
@@ -52,6 +54,7 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
             continue
         for key in ('roster_sources', 'usage', 'unmatched_names', 'event_id'):
             game.pop(key, None)
+        fixtures.append({key: game[key] for key in ('game_id', 'eligible', 'start', 'away', 'home')})
         if suggested:
             rosters[game['game_id']] = roster
             if not game['eligible'] or date != today_et():
@@ -61,10 +64,10 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
         for pid in current:
             player = roster[pid]
             players[pid] = {key: player[key] for key in ('name', 'team', 'id')}
+            if player['markets'].get('shots'):
+                shot_players.add(pid)
             if suggested:
                 continue
-            if current[pid].get('shots'):
-                shot_players.add(pid)
             for lines in player['markets'].values():
                 for line in lines:
                     for quote in line['quotes']:
@@ -95,7 +98,9 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
                 player['log'] = appearance_series(games)
                 player['ice_time'] = ice_time(games)
             if pid in shot_players:
-                recent_games[pid] = [str(game['gameId']) for game in games[:10]]
+                recent_games[pid] = [str(game['gameId']) for game in games[:20]]
+                if not suggested:
+                    appearances[pid] = games[:20]
         player['log_at'] = feed.retrieved_at
         player['needs_log'] = not isinstance(rows, list) or time.time() - (timestamp(feed.retrieved_at) or 0) >= LOG_TTL
 
@@ -104,15 +109,21 @@ async def board(service, date, *, update_logs=False, game_id=None, suggested=Fal
         entries = list(players.items())
         for offset in range(0, len(entries), 12):
             await asyncio.gather(*(add_log(pid, player) for pid, player in entries[offset:offset+12]))
+        contexts = await scoring_context(p, fixtures, date, season, cutoff)
+        for player in players.values():
+            player['context'] = dict(contexts.get(player['team'], {}))
         attempts = p.store.load_shot_attempts(season, recent_games) if recent_games else {}
         for pid, game_ids in recent_games.items():
-            log = players[pid]['log']
-            log['shot_attempts'] = []
-            for gid, shots in zip(game_ids, log['shots']):
+            counts = []
+            for gid, row in zip(game_ids, appearances[pid]):
+                shots = number(row.get('shots'))
                 count = number(attempts.get((pid, gid)))
                 # NHL corrections can leave the two sources temporarily out of sync.
                 valid = count is not None and count.is_integer() and count >= max(0, shots or 0)
-                log['shot_attempts'].append(int(count) if valid else None)
+                counts.append(int(count) if valid else None)
+            players[pid]['context']['attempts'] = attempt_trend(appearances[pid], counts)
+            if not suggested:
+                players[pid]['log']['shot_attempts'] = counts[:10]
         for team in teams:
             feed = await cached(f'roster/{team}/current')
             for group in ('forwards', 'defensemen'):

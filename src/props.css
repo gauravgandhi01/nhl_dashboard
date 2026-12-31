@@ -87,7 +87,7 @@
 .pb-score.negative { color:#d8aaa4; background:#332526; }
 .pb-score.low { color:#ffb5aa; background:#4a2b2b; }
 .pb .pb-no-score, .pb-score-detail { padding:14px 20px; border-bottom:1px solid var(--border); }
-.pb-score-detail { display:grid; grid-template-columns:repeat(6,1fr); gap:10px; font-size:12px; text-align:left; }
+.pb-score-detail { display:grid; grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); gap:10px; font-size:12px; text-align:left; }
 .pb-score-detail b { font:500 11px var(--mono); margin-left:3px; }
 .pb-score-detail .negative { color:#dfa69c; }
 .pb-score-detail > small { grid-column:1/-1; color:var(--amber); }

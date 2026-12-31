@@ -4,5 +4,8 @@
   "priorGames": 15,
   "matchupWeight": 0.015,
   "usageWeight": 0.1,
-  "usageCap": 0.15
+  "usageCap": 0.15,
+  "teamSlope": 3.111053,
+  "meanGoals": 3.046303,
+  "novigMinimumWin": 150
 }

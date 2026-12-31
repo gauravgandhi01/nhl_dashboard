@@ -4,17 +4,16 @@ import json
 import time
 from collections import defaultdict
 from datetime import date, datetime, timezone
-from pathlib import Path
 from statistics import mean, median
 
 from .odds_fees import american_to_decimal, effective_american
 from .player_props import timestamp
+from .prop_context import MODEL
 from .service import clock_seconds, today_et
 from .stats import number
 
 FIELDS = {'shots': 'sog', 'assists': 'assists', 'points': 'points', 'goals': 'goals'}
 FINAL = {'OFF', 'FINAL', 'OVER'}
-MODEL = json.loads((Path(__file__).resolve().parents[1] / 'config' / 'prop_model.json').read_text())
 
 
 def ice_time(rows):
@@ -50,6 +49,10 @@ def prices(player, now):
             for q in line['quotes']:
                 if not fresh(q.get('updated_at'), now) or q.get('bet_limit') == 0:
                     continue
+                if q['bookmaker'] == 'novig' and (
+                    (number(q.get('bet_limit')) or 0) * (payout(q) - 1) + 1e-9 < MODEL['novigMinimumWin']
+                ):
+                    continue
                 side = {'yes': 'over', 'no': 'under'}.get(q['side'], q['side'])
                 if side not in ('over', 'under'):
                     continue
@@ -61,7 +64,7 @@ def prices(player, now):
     return groups
 
 
-def evaluate(rows, stat, point, side, group, defense):
+def evaluate(rows, stat, point, side, group, defense, context=None):
     """An intentionally market-heavy, uncalibrated estimate with bounded adjustments."""
     if len(group['pairs']) < 3 or len(rows) < 20 or not group[side]:
         return
@@ -102,13 +105,16 @@ def evaluate(rows, stat, point, side, group, defense):
     form = (last10 + prior * fair) / (10 + prior)
     estimate = (fair + MODEL['earlierWeight'] * (previous - fair) + MODEL['recentWeight'] * (form - fair)
                 + MODEL['matchupWeight'] * matchup + MODEL['usageWeight'] * min(MODEL['usageCap'], usage))
+    keys = ('attempts',) if stat == 'shots' else ('team', 'goalie')
+    factors = {key: context[key] for key in keys if context and context.get(key)}
+    estimate += direction * sum(factor['delta'] for factor in factors.values()) / 100
     edge = estimate - threshold
     if edge < .03:
         return
     return dict(market=stat, point=point, side=side, quote=q, fair=fair, books=len(group['pairs']),
                 threshold=threshold, estimate=estimate, edge=edge, rank=rank, teams=size,
                 hits=season, games=len(rows), last10=last10, toi=round(recent), prior=round(baseline),
-                recent=[int(v) for v in values[:10]], version=2)
+                recent=[int(v) for v in values[:10]], version=3, context=factors)
 
 
 def screen(data, rosters, players, appearances, ranks, summary_at, now):
@@ -141,7 +147,8 @@ def screen(data, rosters, players, appearances, ranks, summary_at, now):
             report['scanned'] += 1
             for (stat, point), group in prices(player, now).items():
                 for side in ('over', 'under'):
-                    pick = evaluate(rows, stat, point, side, group, defense.get('shots' if stat == 'shots' else 'goals', {}))
+                    pick = evaluate(rows, stat, point, side, group, defense.get('shots' if stat == 'shots' else 'goals', {}),
+                                    players[pid].get('context'))
                     if pick:
                         candidates.append(dict(pick, day=day, game_id=game['game_id'], start=game['start'],
                                                away=game['away'], home=game['home'], team=player['team'],

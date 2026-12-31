@@ -1,6 +1,7 @@
 import { bestQuote, propLines, propPrice, type PropLine, type Quote } from "./PlayerProps";
 import { countWindow, type AppearanceLog, statLine } from "./lineCounts";
 import model from "../config/prop_model.json" with { type: "json" };
+import { eligibleSize } from "./propLiquidity";
 
 export const minimumOdds = -1500;
 export const markets = { shots: "Shots on goal", points: "Points", scorer: "Goals", assists: "Assists" };
@@ -10,6 +11,23 @@ type Price = [book: string, side: string, price: number, effective: number, stal
   betLimit?: number | null, updatedAt?: string | null];
 type Lines = Record<string, [market: string, point: number | null, quotes: Price[]][]>;
 type Frame = { at: number; prices: Record<string, Lines> };
+export type PropContext = {
+  attempts?: { recent: number; baseline: number; delta: number } | null;
+  team?: { total: number; win: number | null; goals: number; delta: number } | null;
+  goalie?: { name: string; status: string; gsax60: number; delta: number } | null;
+};
+export function projectionFactors(context: PropContext | undefined, shots: boolean, side: Side) {
+  const { attempts, team, goalie } = context ?? {};
+  const sign = side === "over" ? 1 : -1;
+  const factors: [string, number, string][] = [];
+  if (shots && attempts) factors.push(["Attempts/60", sign * attempts.delta,
+    attempts.recent.toFixed(1) + " vs " + attempts.baseline.toFixed(1)]);
+  if (!shots && team) factors.push(["Team goals", sign * team.delta,
+    team.goals.toFixed(2) + " est. · " + team.total + " total" + (team.win == null ? " · even split" : "")]);
+  if (!shots && goalie) factors.push(["Goalie", sign * goalie.delta,
+    goalie.name + " · " + goalie.status + " · " + goalie.gsax60.toFixed(2) + " GSAx/60"]);
+  return factors;
+}
 export type BoardGame = {
   game_id: number;
   away: string;
@@ -32,6 +50,7 @@ type Skater = {
   position?: string;
   log?: AppearanceLog;
   ice_time?: { recent: number; baseline: number } | null;
+  context?: PropContext;
   log_at: string | null;
   needs_log: boolean;
 };
@@ -56,7 +75,7 @@ const quoteFor = (line: PropLine, side: Side) =>
   bestQuote(line, line.point == null ? (side === "over" ? "yes" : "no") : side);
 
 // Reconstruct only the selected market. Share grouping and best-price rules with Players.
-function linesAt(frame: Frame, player: Skater, market: Market, books: BoardData["books"], book: string) {
+function linesAt(frame: Frame, player: Skater, market: Market, books: BoardData["books"], book: string, liquidOnly = false) {
   const raw = frame.prices[player.id];
   const groups: Record<string, PropLine[]> = {};
   for (const key of market === "scorer" ? ["anytime", "goals"] : [market]) {
@@ -80,7 +99,8 @@ function linesAt(frame: Frame, player: Skater, market: Market, books: BoardData[
             bet_limit: bet_limit ?? undefined,
             updated_at: updated_at ?? null,
             captured_at: frame.at,
-          })),
+          }))
+          .filter(q => !liquidOnly || eligibleSize(q)),
       }))
       .filter((l) => l.quotes.length);
   }
@@ -94,7 +114,7 @@ export function comparison(line: PropLine, side: Side) {
       // A pair must come from one source market, even when equivalent lines merge.
       const pairs = [...new Set(one.quotes.map((q) => q.market))]
         .map((market) => {
-          const source = { ...one, quotes: one.quotes.filter((q) => q.market === market) };
+          const source = { ...one, quotes: one.quotes.filter((q) => q.market === market && eligibleSize(q)) };
           const over = quoteFor(source, "over"),
             under = quoteFor(source, "under");
           if (!over || !under) return null;
@@ -131,11 +151,11 @@ function hitRate(values: (number | null)[] | undefined, point: number, side: Sid
 // All contributions are percentage points. Use the same market prior and disjoint
 // windows as Suggested, but keep partial evidence instead of screening rows out.
 function scoreLine(
-  player: Skater, game: BoardGame, side: Side, quote: Quote,
+  player: Skater, game: BoardGame, market: Market, side: Side, quote: Quote,
   defense: BoardData["ranks"][string]["shots"] | undefined,
   fair: ReturnType<typeof consensus>, last10: ReturnType<typeof hitRate>, season: ReturnType<typeof hitRate>,
 ) {
-  if (!season.n && fair.value == null) return null;
+  if (!eligibleSize(quote) || (!season.n && fair.value == null)) return null;
   const breakEven = implied(quote.effective_price ?? quote.price);
   const anchor = fair.value ?? breakEven;
   const price = anchor - breakEven;
@@ -169,9 +189,11 @@ function scoreLine(
     limit("Older odds", 0.5);
   if (quote.bet_limit === 0) limit("No liquidity", 0.4);
   if (price > 7) limit("Outlying price", 0.5);
-  const edge = price + earlier + form + (matchup ?? 0) + (usage ?? 0);
+  const factors = projectionFactors(player.context, market === "shots", side);
+  const extra = factors.reduce((sum, [, delta]) => sum + delta, 0);
+  const edge = price + earlier + form + (matchup ?? 0) + (usage ?? 0) + extra;
   const value = Math.round(Math.max(0, Math.min(100, 50 + 5 * weight * edge)));
-  return { value, price, earlier, form, matchup, usage, weight, limits, breakEven };
+  return { value, price, earlier, form, matchup, usage, weight, limits, breakEven, factors };
 }
 
 export function buildRows(data: BoardData, market: Market, side: Side, book: string) {
@@ -179,7 +201,7 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
     game.ids.flatMap((pid) => {
       const player = data.players[pid];
       const read = (frame: Frame, key: string) => {
-        const lines = linesAt(frame, player, market, data.books, key);
+        const lines = linesAt(frame, player, market, data.books, key, !key);
         const available = lines.filter((l) => quoteFor(l, side));
         const main = available.find((l) => !l.alternate) || available[0];
         return { at: frame.at, lines, main };
@@ -195,7 +217,7 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
       const opponent = home ? game.away : game.home;
       const defense =
         data.ranks[home ? game.away_id : game.home_id]?.[market === "shots" ? "shots" : "goals"];
-      const allLines = book ? linesAt(game.frames.at(-1)!, player, market, data.books, "") : current.lines;
+      const allLines = linesAt(latest, player, market, data.books, "");
       return current.lines
         .filter((l) => quoteFor(l, side))
         .map((line) => {
@@ -254,7 +276,7 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
             change,
             offers,
             fair,
-            score: scoreLine(player, game, side, quote, defense, fair, last10, season),
+            score: scoreLine(player, game, market, side, quote, defense, fair, last10, season),
             over: quoteFor(line, "over"),
             under: quoteFor(line, "under"),
             implied: price,
