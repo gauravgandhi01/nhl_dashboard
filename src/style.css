@@ -2787,6 +2787,9 @@ tr:hover td {
 .refresh-button:hover:not(:disabled) { background: #292b2e; }
 .refresh-button:focus-visible { outline: 2px solid #9ebdce; outline-offset: 2px; }
 .refresh-actions[role="group"] { position: relative; width: auto; }
+.stale-odds { padding: 4px; color: var(--muted); }
+.stale-odds:hover, .stale-odds:focus-visible { color: var(--amber); }
+.stale-odds [role="tooltip"] { bottom: 26px; left: auto; right: -48px; transform: none; width: max-content; max-width: 200px; white-space: normal; padding: 6px 9px; }
 .player-filters .refresh-actions, .toolbar .refresh-actions.toolbar-right { margin-left: auto; }
 .refresh-trigger[aria-expanded="true"] { background: #292b2e; border-color: #535861; }
 .refresh-actions:has([aria-busy="true"]) .refresh-trigger svg:first-child { animation: spin 1.5s linear infinite; }

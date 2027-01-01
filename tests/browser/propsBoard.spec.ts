@@ -365,9 +365,10 @@ for (const width of [1440, 375]) {
     const attempts = (await log.locator(".pb-attempts").first().boundingBox())!;
     expect(attempts.y).toBeGreaterThanOrEqual(sog.y + sog.height);
     expect(attempts.x).toBe(sog.x);
-    await expect(page.locator(".pb-observation")).toHaveCount(3);
+    const history = page.locator(".pb-observation");
+    await expect(history.locator(":scope > span:first-child")).toHaveText(["Latest", "Previous", "First seen"]);
+    await expect(history.locator("b")).toHaveText(["-120", "+100", "+110"]);
     await expect(page.locator(".pb-chart")).toBeVisible();
-    await expect(page.locator(".pb-detail")).toContainText("Previous");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
     await page.getByRole("button", { name: "Save Álex Player" }).click();
     await page.getByLabel("Search player, team or opponent").fill("alex");

@@ -616,7 +616,10 @@ function Slate() {
               Confirmed starter
             </button>
           </div>
-          <RefreshMenu key={date} goalieDate={date} stats={{
+          <RefreshMenu key={date} goalieDate={date}
+            staleOdds={odds.data?.status === "stale" && odds.data.retrieved_at
+              ? "Stale game odds · Saved " + stamp(odds.data.retrieved_at) : undefined}
+            stats={{
             ariaLabel: "Refresh games",
             description: "Reload games, scores, team stats and goalie context. Cached sources refresh when due.",
             busy: refreshing || loading, onClick: refresh,
@@ -625,8 +628,8 @@ function Slate() {
           </RefreshMenu>
         </div>
       </div>
-      {odds.data?.retrieved_at && <small className={odds.data.status === "stale" ? "warning" : "muted"}>
-        {odds.data.status === "stale" ? "Stale game odds" : "Game odds saved"} {stamp(odds.data.retrieved_at)}
+      {odds.data?.retrieved_at && odds.data.status !== "stale" && <small className="muted">
+        Game odds saved {stamp(odds.data.retrieved_at)}
       </small>}
       {stale && <p className="score-warning warning" role="status">Score updates unavailable. Showing the last saved scores.</p>}
       {filter === "upcoming" && <Scoreboard games={[...gamesByTab.started, ...gamesByTab.final].filter(matchesFilters)} />}

@@ -245,7 +245,7 @@ function ScoreDetail({ row }: { row: BoardRow }) {
 
 function Detail({ row, date }: { row: BoardRow; date: string }) {
   const log = gameLogRows(row.player.log, row.market, row.point);
-  const obs = row.observations;
+  const obs = [...row.observations].reverse();
   return (
     <div className="pb-detail">
       <section>
@@ -307,11 +307,11 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
         {obs.map(({ at, quote }, i) => (
           <div key={at} className="pb-observation">
             <span>
-              {i === obs.length - 1
+              {i === 0
                 ? "Latest"
-                : i === 0
+                : i === obs.length - 1
                   ? "First seen"
-                  : i === obs.length - 2
+                  : i === 1
                     ? "Previous"
                     : ""}
             </span>
@@ -596,9 +596,6 @@ function Board({ date }: { date: string }) {
                     · Saved <span className="pb-stamp">{formatTimestamp(latest)}</span>
                   </>
                 )}
-                {selected.some((g) => g.eligible && g.status === "stale" && !g.error) && (
-                  <span className="warning"> · Odds over 1h old</span>
-                )}
               </>
             ) : (
               "Odds, movement and hit rates"
@@ -608,6 +605,8 @@ function Board({ date }: { date: string }) {
         <RefreshMenu
           key={suggested ? "suggested" : "board"}
           className="pb-actions"
+          staleOdds={selected.some(g => g.eligible && g.status === "stale" && !g.error)
+            ? "Some pregame odds are over an hour old." : undefined}
           goalieDate={eligible ? date : undefined}
           stats={{
             label: "Read cache",

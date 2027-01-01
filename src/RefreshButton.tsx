@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, RefreshCw } from "lucide-react";
+import { ChevronDown, ClockAlert, RefreshCw } from "lucide-react";
 
 type Action = {
   ariaLabel?: string;
@@ -27,9 +27,10 @@ export function RefreshButton({
   );
 }
 
-export function RefreshMenu({ stats, goalieDate, className = "", children }: {
+export function RefreshMenu({ stats, goalieDate, staleOdds, className = "", children }: {
   stats?: Action & { label?: string };
   goalieDate?: string;
+  staleOdds?: string;
   className?: string;
   children?: ReactNode;
 }) {
@@ -108,6 +109,12 @@ export function RefreshMenu({ stats, goalieDate, className = "", children }: {
           close();
         }
       }}>
+      {staleOdds && (
+        <span className="help stale-odds" role="img" aria-label={staleOdds} tabIndex={0}>
+          <ClockAlert size={14} aria-hidden="true" />
+          <span role="tooltip">{staleOdds}</span>
+        </span>
+      )}
       <button type="button" className="refresh-button refresh-trigger" ref={toggle}
         aria-controls={id} aria-expanded={open} onClick={() => setOpen(!open)}>
         <RefreshCw size={13} aria-hidden="true" />

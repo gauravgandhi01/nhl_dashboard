@@ -168,7 +168,6 @@
   .pb-filters .pb-more-filters { display:block; grid-column:span 2; font-size:11px; color:var(--muted); padding:4px; }
   .pb-filters:not(.expanded) select:nth-of-type(n+4) { display:none; }
   .pb-filters select:first-of-type { grid-column:span 2; }
-  .pb-head .warning { white-space:nowrap; }
   .pb select { width:100%; font-size:11px; }
   .pb-summary { gap:4px; }
   .pb-summary details { max-width:50%; }
