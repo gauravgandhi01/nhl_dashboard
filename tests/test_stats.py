@@ -136,52 +136,47 @@ def test_card_scoring_rates_preserve_missing_values():
     assert stats['ga'] is None
 
 
-def test_goalie_ranks_include_every_goalie_with_playing_time():
-    rows = [
-        {'playerId': 1, 'gamesPlayed': 10, 'savePct': .900, 'goalsAgainstAverage': 3.0},
-        {'playerId': 2, 'gamesPlayed': 10, 'savePct': .910, 'goalsAgainstAverage': 2.5},
-        {'playerId': 3, 'gamesPlayed': 1, 'savePct': .930, 'goalsAgainstAverage': 2.0},
-        {'playerId': 4, 'gamesPlayed': 0, 'savePct': .990, 'goalsAgainstAverage': 0.5},
-        {'playerId': 5, 'gamesPlayed': 4, 'savePct': None, 'goalsAgainstAverage': 2.5},
-    ]
-    advanced = [
-        {'playerId': '1', 'xGoals': 4, 'goals': 3},
-        {'playerId': '1', 'xGoals': 1, 'goals': 0},
-        {'playerId': '3', 'xGoals': 2, 'goals': 2},
-    ]
-    ranks = goalie_league_ranks(rows, advanced)
-    assert ranks[1]['sv'] == {'rank': 3, 'eligible': 3}
-    assert ranks[3]['sv']['rank'] == 1
-    assert ranks[4]['sv'] == {'rank': None, 'eligible': 3}
-    assert ranks[5]['sv']['rank'] is None
-    assert [ranks[pid]['gaa']['rank'] for pid in [3, 2, 5, 1]] == [1, 2, 2, 4]
-    assert ranks[2]['gaa']['eligible'] == 4
-    assert ranks[1]['gsax'] == {'rank': 1, 'eligible': 2}
-    assert ranks[3]['gsax']['rank'] == 2
-    assert ranks[2]['gsax'] == {'rank': None, 'eligible': 2}
+def test_goalie_ranks_use_five_games_per_metric_and_competition_ties():
+    def profile(games, sv, gaa, covered, gsax):
+        return {'season': dict(games=games, sv=sv, gaa=gaa, advanced_games=covered, gsax=gsax,
+                               gsax60=gsax, adjusted_gsax60=gsax)}
+    profiles = {
+        1: profile(10, .900, 3, 5, 2),
+        2: profile(5, .910, 2.5, 4, 9),
+        3: profile(1, .930, 2, 1, 4),
+        4: profile(0, .990, .5, None, None),
+        5: profile(6, None, 2.5, 6, 0),
+    }
+    ranks = goalie_league_ranks(profiles)
+    assert ranks[1]['sv'] == {'rank': 2, 'eligible': 2}
+    assert ranks[2]['sv']['rank'] == 1
+    for pid in (3, 4, 5):
+        assert ranks[pid]['sv'] == {'rank': None, 'eligible': 2}
+    assert [ranks[pid]['gaa']['rank'] for pid in [3, 2, 5, 1]] == [None, 1, 1, 3]
+    for key in ('gsax', 'gsax60', 'adjusted_gsax60'):
+        assert ranks[1][key] == {'rank': 1, 'eligible': 2}
+        assert ranks[2][key] == {'rank': None, 'eligible': 2}
+        assert ranks[5][key]['rank'] == 2
     shown = card_goalie({'name': 'Goalie 1', 'status': 'Confirmed'},
                         [{'id': 1, 'firstName': {'default': 'Goalie'}, 'lastName': {'default': '1'}}],
-                        rows, advanced, ranks)
-    assert shown['ranks']['sv']['rank'] == 3
-    assert shown['ranks']['gsax']['rank'] == 1
+                        profiles, ranks)
+    assert shown['ranks'] == ranks[1]
     assert shown['stats']['gsax'] == 2
 
 
 def test_card_goalie_prefers_reported_starter_then_roster_leader():
     roster = [{'id': i, 'firstName': {'default': 'Goalie'}, 'lastName': {'default': str(i)}} for i in [1,2]]
-    rows = [{'playerId': 1, 'gamesPlayed': 50, 'savePct': .92, 'goalsAgainstAverage': 2.1},
-            {'playerId': 2, 'gamesPlayed': 15, 'savePct': .90, 'goalsAgainstAverage': 2.8},
-            {'playerId': 3, 'gamesPlayed': 60}]
-    goalie = card_goalie({'name': None, 'status': 'Unknown'}, roster, rows, [])
+    profiles = {1: {'season': {'games': 50, 'gsax': None}}, 2: {'season': {'games': 15, 'gsax': 2}},
+                3: {'season': {'games': 60}}}
+    goalie = card_goalie({'name': None, 'status': 'Unknown'}, roster, profiles, {})
     assert goalie['name'] == 'Goalie 1'
     assert goalie['basis'] == 'Roster leader'
     assert goalie['stats']['gsax'] is None
-    confirmed = card_goalie({'name': 'Goalie 2', 'status': 'Confirmed'}, roster, rows,
-                           [{'playerId': '2', 'xGoals': 3, 'goals': 1}])
+    confirmed = card_goalie({'name': 'Goalie 2', 'status': 'Confirmed'}, roster, profiles, {})
     assert confirmed['name'] == 'Goalie 2'
     assert confirmed['basis'] == 'Confirmed'
     assert confirmed['stats']['gsax'] == 2
-    unknown = card_goalie({'name': 'Unmatched Player', 'status': 'Likely'}, roster, rows, [])
+    unknown = card_goalie({'name': 'Unmatched Player', 'status': 'Likely'}, roster, profiles, {})
     assert unknown['name'] == 'Unmatched Player'
     assert unknown['stats'] == {}
 

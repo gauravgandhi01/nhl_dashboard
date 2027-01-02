@@ -61,55 +61,51 @@ export function cellFormat(p: Profile, window: Window, key: string, peers: Peers
   };
 }
 
-type GoalieProfile = { id: number; season_label: string; windows: Record<Window, Stats> };
-const goalieMetrics = ["sv", "gaa", "gsax"];
-const goalieAdvanced = new Set(["gsax"]);
-const goalieLower = new Set(["gaa"]);
-const goalieGroup = (p: GoalieProfile, key: string) => `${p.season_label}:${key}`;
+type GoalieProfile = {
+  windows: Record<Window, Stats>;
+  ranks?: Record<string, {rank: number | null; eligible: number}>;
+};
+const goalieAdvanced = new Set(["gsax", "gsax60", "adjusted_gsax60"]);
+const goalieMetrics = new Set(["sv", "gaa", ...goalieAdvanced]);
 
-export function buildGoaliePeers(goalies: GoalieProfile[]): Peers {
-  const peers: Peers = new Map();
-  const unique = new Map(goalies.map((g) => [`${g.season_label}:${g.id}`, g]));
-  for (const g of unique.values()) {
-    const s = g.windows.season;
-    if ((s.games ?? 0) < 5) continue;
-    for (const key of goalieMetrics) {
-      const value = s[key];
-      if (value == null || (goalieAdvanced.has(key) && (s.advanced_games ?? 0) < 5)) continue;
-      const id = goalieGroup(g, key);
-      const values = peers.get(id) || [];
-      values.push(value);
-      peers.set(id, values);
-    }
-  }
-  return peers;
+export function qualifies(g: GoalieProfile, key: string) {
+  const base = g.windows.season;
+  return (base.games ?? 0) >= 5 && (!goalieAdvanced.has(key) || (base.advanced_games ?? 0) >= 5);
 }
 
-export function goalieCellFormat(p: GoalieProfile, window: Window, key: string, peers: Peers) {
-  const s = p.windows[window], base = p.windows.season, value = s[key];
+export function goalieCellFormat(g: GoalieProfile, window: Window, key: string) {
+  const stats = g.windows[window], base = g.windows.season, value = stats[key];
   const neutral = { className: "", title: "" };
   if (value == null) return neutral;
-  if (key === "games") return value < 5
-    ? { className: "sample-warning", title: `Small sample: ${value} appearances` } : neutral;
-  if (!goalieMetrics.includes(key)) return neutral;
-  const lower = goalieLower.has(key);
-  if ((s.games ?? 0) < (window === "season" ? 5 : 3) || (goalieAdvanced.has(key) && (s.advanced_games ?? 0) < (window === "season" ? 5 : 3)))
-    return { ...neutral, title: "Sample too small for performance coloring" };
+  if (key === "games" && value < 5)
+    return { className: "sample-warning", title: `Small sample · ${value} appearances` };
+  if (key === "trend_5") return {
+    className: value >= .005 ? "form-up" : value <= -.005 ? "form-down" : "",
+    title: `GSAx/60 · Last 5 ${g.windows.last5.gsax60?.toFixed(2)} vs season ${base.gsax60?.toFixed(2)}`,
+  };
+  if (!goalieMetrics.has(key)) return neutral;
+  const advanced = goalieAdvanced.has(key);
+  const coverage = advanced ? ` · ${stats.advanced_games}/${stats.games} matched GP · ${stats.advanced_minutes?.toFixed(0) ?? "—"} min` : "";
+  if (!qualifies(g, key)) return {className: "", title: "Unranked · Requires 5 " + (advanced ? "matched " : "") + "GP" + coverage};
   if (window === "season") {
-    const values = peers.get(goalieGroup(p, key)) || [];
-    if (values.length < 5) return neutral;
-    const { percentile: rank, className } = peerRank(values, value, lower);
+    const entry = g.ranks?.[key];
+    if (!entry?.rank) return neutral;
+    const fraction = entry.rank / entry.eligible;
     return {
-      className,
-      title: `${Math.round(rank * 100)}th percentile among ${values.length} goalies with 5+ ${goalieAdvanced.has(key) ? "MoneyPuck " : ""}GP; ${lower ? "lower" : "higher"} value, not overall player quality`,
+      className: entry.eligible < 5 ? "" : fraction <= .2 ? "form-up form-strong" : fraction <= .4 ? "form-up"
+        : fraction > .8 ? "form-down form-strong" : fraction > .6 ? "form-down" : "",
+      title: `League rank ${entry.rank} of ${entry.eligible} · 5+ ${advanced ? "matched " : ""}GP` + coverage,
     };
   }
-  const baseline = base[key];
-  if (baseline == null || (base.games ?? 0) < 5 || (goalieAdvanced.has(key) && (base.advanced_games ?? 0) < 5)) return neutral;
-  const raw = baseline ? (value - baseline) / baseline : value > 0 ? 1 : value < 0 ? -1 : 0;
-  const change = lower ? -raw : raw;
+  // Compare signed rates directly. Dividing by negative season GSAx reverses the direction.
+  if ((stats.games ?? 0) < 3 || (advanced && (stats.advanced_games ?? 0) < 3) ||
+      key === "gsax" || key === "adjusted_gsax60" || base[key] == null)
+    return { ...neutral, title: coverage.slice(3) };
+  const delta = (value - base[key]) * (key === "gaa" ? -1 : 1);
+  const digits = key === "sv" ? 3 : 2;
   return {
-    className: Math.abs(change) < .1 ? "" : `${change > 0 ? "form-up" : "form-down"}${Math.abs(change) >= .25 ? " form-strong" : ""}`,
-    title: `Rate: ${value.toFixed(2)} vs season ${baseline.toFixed(2)}${baseline ? ` (${raw >= 0 ? "+" : ""}${Math.round(raw * 100)}%)` : ""}`,
+    className: Math.abs(delta) < .5 * 10 ** -digits
+      ? "" : delta > 0 ? "form-up" : "form-down",
+    title: `${value.toFixed(digits)} vs season ${base[key].toFixed(digits)}` + coverage,
   };
 }

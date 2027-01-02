@@ -7,13 +7,13 @@ from .player_props import VERSION, timestamp, encode_game
 from .odds_config import movement_bookmakers
 from .prop_history import history, meets_minimum, price_frame
 from .prop_suggestions import ice_time, track
-from .prop_context import attempt_trend, scoring_context
+from .prop_context import MODEL, attempt_trend, scoring_context
 from .providers import WEB, object_json
 from .service import appearance_series, average, skater_appearances, today_et
 from .stats import league_ranks, number, season_for_date
 
 LOG_TTL = 21600
-MINIMUM_ODDS = -1500
+MINIMUM_ODDS = MODEL['minimumOdds']
 
 
 def opponent_ranks(rows, cutoff):

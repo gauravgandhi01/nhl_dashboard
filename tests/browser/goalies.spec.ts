@@ -68,3 +68,43 @@ test("goalies default to every roster goalie and sort save percentage and goals-
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   }
 });
+
+test("goalie ranks stay league-wide, small samples sort last and workload stays fixed", async ({ page }) => {
+  const starter = goalie(1, "Test Starter", "ANA", .915, 2.5, 2026010001);
+  const rookie = goalie(2, "Short Sample", "BOS", .990, .8, 2026010002, 1);
+  const season = { ...starter.windows.season, gsax: -4, gsax60: -.4, adjusted_gsax60: -.2,
+    trend_5: .3, starts_7d: 2, shots_7d: 61, rest_days: 0, advanced_minutes: 600 };
+  const last5 = { ...season, games: 5, advanced_games: 5, advanced_minutes: 300,
+    gsax: -.5, gsax60: -.1, adjusted_gsax60: -.033, rest_days: 10 };
+  const rank = { rank: 21, eligible: 71 };
+  const goalies = [
+    { ...rookie, ranks: { sv: {rank:null, eligible:71} } },
+    { ...starter, windows: {season, last5, last10: season}, ranks: { sv:rank, gsax60:rank, adjusted_gsax60:rank } },
+  ];
+  await page.route("**/api/goalies?*", route => route.fulfill({json: {
+    date:"2026-10-06", as_of:"2026-10-06", goalies, games:[{id:2026010001}], schedule_available:true,
+  }}));
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height:900 });
+    await page.goto("/goalies?date=2026-10-06");
+    const row = page.locator(".goalies-table > tbody > tr").first();
+    await expect(row).toContainText("Test Starter");
+    await expect(row.getByTitle(/League rank 21 of 71/).first()).toContainText("#21");
+    await page.getByLabel("Qualified only").check();
+    await expect(page.getByRole("button", { name: "Short Sample" })).toHaveCount(0);
+    await page.getByRole("button", {name:"On slate"}).click();
+    await expect(row.locator(".goalie-rank").first()).toHaveText("#21");
+    await page.getByRole("button", {name:"Last 5", exact:true}).click();
+    await expect(row.getByText("-0.10", {exact:true})).toHaveClass(/form-up/);
+    await expect(row.getByText("+0.30", {exact:true})).toBeVisible();
+    await expect(row.getByTitle(/Full days off/)).toHaveText("0");
+    await expect(row.getByTitle(/Shots faced/)).toHaveText("61");
+    await page.getByRole("button", { name: "Adj/60", exact: true }).click();
+    await row.locator(".player-name").click();
+    const comparison = page.getByRole("table", {name:/form comparison/});
+    await expect(comparison).toContainText("MP min");
+    await expect(comparison.getByText("MP min")).toBeInViewport();
+    await expect(comparison.getByText("Season", {exact:true})).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  }
+});

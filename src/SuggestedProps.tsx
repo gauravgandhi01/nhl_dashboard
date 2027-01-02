@@ -7,7 +7,7 @@ import { PriceTag } from "./PriceTag";
 import { Sportsbook } from "./Sportsbook";
 import { TeamLogo } from "./TeamLogo";
 import { minimumWin } from "./propLiquidity";
-import { implied, projectionFactors, type BoardGame, type PropContext } from "./propBoard";
+import { implied, maxPairMarginPct, projectionFactors, type BoardGame, type PropContext } from "./propBoard";
 import "./suggestedProps.css";
 
 const labels = { shots: "Shots", points: "Points", goals: "Goals", assists: "Assists" };
@@ -342,8 +342,9 @@ export function SuggestedProps({
           <p>
             Opening or refreshing Suggested saves qualifying pregame picks, one per game and player.
             There’s no daily minimum or maximum.
-            Prices must be under an hour old with at least three two-sided books on the same half line. No
-            odds credits are spent by screening.
+            Prices must be under an hour old with at least three two-sided books on the same half line.
+            Only pairs with combined implied probabilities up to {100 + maxPairMarginPct}% count toward
+            consensus. The best individual price is selected separately. Screening uses no odds credits.
           </p>
           <p>
             The model weights the median no-vig probability at 65%, earlier games at 20% and the last 10 at

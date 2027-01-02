@@ -69,6 +69,57 @@ def test_no_stale_or_zero_size_quotes_no_synthetic_pairs_or_integer_lines():
     assert not suggestions.prices(skater, NOW + 3600)['shots', 2.5]['over']
 
 
+def test_margin_cap_applies_to_pairs_only_and_allows_an_independent_alternate():
+    skater = player()
+    lines = skater['markets']['shots']
+    quotes = lines[0]['quotes']
+
+    def group():
+        return suggestions.prices(skater, NOW)['shots', 2.5]
+
+    for q in quotes[:2]:
+        q.update(price=-150, effective_price=-150)
+    assert group()['pairs']['a'] == pytest.approx(.5)  # 120% qualifies
+    assert evaluate(skater=skater)['version'] == 4
+    quotes[0].update(price=-151, effective_price=-151)
+    assert set(group()['pairs']) == {'b', 'c'}
+    assert evaluate(skater=skater) is None
+    quotes[0].update(price=-390, effective_price=-398)
+    quotes[1].update(price=-335, effective_price=-342)
+    assert quotes[0] in group()['over'] and quotes[1] in group()['under']
+    assert 'a' not in group()['pairs']
+    lines.append(dict(point=2.5, alternate=True, quotes=[
+        dict(q, price=-110, effective_price=-110) for q in quotes[:2]]))
+    for _ in range(2):
+        assert group()['pairs']['a'] == pytest.approx(.5)
+        assert evaluate(skater=skater)['books'] == 3
+        lines.reverse()
+
+
+def test_suggestion_pairs_use_the_board_cutoff_even_on_the_opposite_side():
+    skater = player()
+    over, under = skater['markets']['shots'][0]['quotes'][:2]
+    over.update(price=1200, effective_price=1200)
+    for raw, net, eligible in [(-1500, -1500, True), (-1501, -1500, False), (-1450, -1510, False)]:
+        under.update(price=raw, effective_price=net)
+        group = suggestions.prices(skater, NOW)['shots', 2.5]
+        assert ('a' in group['pairs']) is eligible
+        assert over in group['over']
+
+
+def test_equivalent_goals_pair_counts_once_with_anytime_priority_and_fallback():
+    def line(point, sides, prices):
+        return [dict(point=point, quotes=[dict(bookmaker='a', updated_at=STAMP, price=p, side=s)
+                                         for s, p in zip(sides, prices)])]
+
+    anytime = line(None, ['yes', 'no'], [150, -200])
+    goals = line(.5, ['over', 'under'], [-110, -110])
+    for markets in [dict(anytime=anytime, goals=goals), dict(goals=goals, anytime=anytime)]:
+        assert suggestions.prices(dict(markets=markets), NOW)['goals', .5]['pairs'] == {'a': pytest.approx(.375)}
+    anytime[0]['quotes'][0]['price'] = -200
+    assert suggestions.prices(dict(markets=markets), NOW)['goals', .5]['pairs'] == {'a': .5}
+
+
 def box():
     return dict(id=GID, gameState='OFF', homeTeam={'abbrev': 'TOR'}, awayTeam={'abbrev': 'MTL'},
                 playerByGameStats={'homeTeam': {'forwards': [dict(playerId=1, sog=3, toi='20:04')]}})

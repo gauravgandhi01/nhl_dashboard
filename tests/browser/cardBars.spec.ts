@@ -11,11 +11,13 @@ test("matchup cards show numeric comparisons without bars and leave missing valu
       { rank: key === "pp" && !home ? null : home ? 16 : 30, eligible: 32 }])),
     goalie: {
       name: home ? "Home Goalie" : "Away Goalie", basis: "Likely", advanced_games: 20,
-      stats: { games: 20, sv: home ? .930 : .900, gaa: home ? 2.1 : 3.2, gsax: home ? 1 : 9 },
+      stats: { games: 20, sv: home ? .930 : .900, gaa: home ? 2.1 : 3.2, gsax: home ? 1 : 9,
+        gsax60: home ? .05 : .45, adjusted_gsax60: home ? .03 : .30, rest_days: home ? 0 : 2 },
       ranks: {
         sv: { rank: home ? 40 : 5, eligible: 60 },
         gaa: { rank: home ? 45 : 8, eligible: 60 },
         gsax: home ? { rank: 6, eligible: 60 } : { rank: null, eligible: 60 },
+        adjusted_gsax60: { rank: home ? 30 : 8, eligible: 60 },
       },
     },
   });
@@ -50,7 +52,10 @@ test("matchup cards show numeric comparisons without bars and leave missing valu
     await expect(save.locator("strong").nth(1)).toHaveText("0.930");
     await expect(save.locator(".better, .worse")).toHaveCount(0);
     await expect(save.locator(".league-rank")).toHaveText(["5", "40"]);
-    await expect(save.locator(".league-rank").first()).toHaveAttribute("title", /every goalie with playing time/);
+    await expect(save.locator(".league-rank").first()).toHaveAttribute("title", /minimum 5 appearances/);
+    await expect(row("GSAx/60").locator("strong")).toHaveText(["0.45", "0.05"]);
+    await expect(row("Adj GSAx/60").locator(".league-rank")).toHaveText(["8", "30"]);
+    await expect(row("Rest days").locator("strong")).toHaveText(["2", "0"]);
     await expect(row("GAA").locator("strong").nth(0)).toHaveClass(/rank-elite/);
     await expect(row("GAA").locator("strong").nth(1)).toHaveClass(/rank-poor/);
     await expect(row("GAA").locator(".better, .worse")).toHaveCount(0);

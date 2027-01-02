@@ -1270,8 +1270,8 @@ select {
 }
 .goalie-stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 6px;
   border-top: 1px solid var(--border);
   padding-top: 14px;
 }
@@ -1896,8 +1896,46 @@ tr:hover td {
   table-layout: fixed;
 }
 .goalies-table {
-  min-width: 1040px;
+  min-width: 1080px;
   table-layout: auto;
+}
+.goalie-guide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin: 12px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.goalie-guide label, .goalie-guide summary {
+  color: #c9d1db;
+  cursor: pointer;
+}
+.goalie-guide label { display: flex; align-items: center; gap: 6px; }
+.goalie-guide input { margin: 0; accent-color: var(--green); }
+.goalie-guide details { margin-left: auto; }
+.goalie-guide details[open] { flex-basis: 100%; }
+.goalie-guide p, .goalie-method { font-size: 11px; line-height: 1.5; color: var(--muted); max-width: 90ch; }
+.goalie-method { margin: 0 0 12px; }
+.goalie-rank { display: block; margin-top: 3px; font-size: 9px; opacity: .8; }
+.goalies-table .player-expanded > td > div {
+  position: sticky;
+  left: 12px;
+  width: min(900px, calc(100vw - 76px));
+}
+.goalie-workload { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 10px; color: #c2c9d1; }
+.goalies-table .player-expanded td:nth-child(2), .goalies-table .player-expanded th:nth-child(2) { text-align: right; }
+@media (max-width: 850px) {
+  .goalies-table .player-expanded table { display: flex; }
+  .goalies-table .player-expanded thead { width: 28%; }
+  .goalies-table .player-expanded tbody { display: flex; flex: 1; }
+  .goalies-table .player-expanded tr { display: flex; flex: 1; flex-direction: column; }
+  .goalies-table .player-expanded :is(th, td) { height: 24px; line-height: 24px; padding: 0 6px; }
+  .goalies-table .player-expanded table thead tr th { text-align: left; font-size: 10px; }
+  .goalies-table .player-expanded table tbody tr td { text-align: right; }
+  .goalies-table .player-expanded table tbody tr td:first-child { color: var(--green); }
+  .goalie-workload { white-space: normal; gap: 5px 10px; }
 }
 .goalies-table .player-name,
 .goalies-table .player-name span {

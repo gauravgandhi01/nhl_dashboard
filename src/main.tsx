@@ -262,6 +262,7 @@ function CardMetric({
   lower = false,
   neutral = false,
   ranks,
+  description,
   population = "teams",
   populationNote = "all 32 NHL teams considered",
 }: {
@@ -273,6 +274,7 @@ function CardMetric({
   lower?: boolean;
   neutral?: boolean;
   ranks?: { away?: { rank: number | null; eligible: number }; home?: { rank: number | null; eligible: number } };
+  description?: string;
   population?: string;
   populationNote?: string;
 }) {
@@ -301,7 +303,7 @@ function CardMetric({
   const rankBadge = (value: number | null | undefined, rank?: { rank: number | null; eligible: number }, className = "") => (
     <span className={`league-rank ${className}`} title={rank?.rank != null && value != null
       ? `League rank ${rank.rank} among ${rank.eligible} ${population} with data this season; ${populationNote}. Ties share a rank. ${help}.`
-      : "League rank unavailable"}>
+      : "League rank unavailable · " + populationNote}>
       {rank?.rank != null && value != null ? rank.rank : "—"}
     </span>
   );
@@ -311,7 +313,7 @@ function CardMetric({
         {fmt(away, digits, suffix)}
       </strong>
       {ranks && rankBadge(away, ranks.away, awayRankClass)}
-      <span title={neutral ? label : help}>
+      <span title={description ?? (neutral ? label : help)}>
         {label}
       </span>
       {ranks && rankBadge(home, ranks.home, homeRankClass)}
@@ -492,7 +494,7 @@ function CardStats({
         label="Save %"
         ranks={{ away: a?.goalie.ranks?.sv, home: h?.goalie.ranks?.sv }}
         population="goalies"
-        populationNote="every goalie with playing time this season"
+        populationNote="minimum 5 appearances"
         away={a?.goalie.stats.sv}
         home={h?.goalie.stats.sv}
         digits={3}
@@ -501,7 +503,7 @@ function CardStats({
         label="GAA"
         ranks={{ away: a?.goalie.ranks?.gaa, home: h?.goalie.ranks?.gaa }}
         population="goalies"
-        populationNote="every goalie with playing time this season"
+        populationNote="minimum 5 appearances"
         away={a?.goalie.stats.gaa}
         home={h?.goalie.stats.gaa}
         lower
@@ -510,10 +512,24 @@ function CardStats({
         label="GSAx"
         ranks={{ away: a?.goalie.ranks?.gsax, home: h?.goalie.ranks?.gsax }}
         population="goalies"
-        populationNote="every goalie with playing time this season"
+        populationNote="minimum 5 matched appearances"
         away={a?.goalie.stats.gsax}
         home={h?.goalie.stats.gsax}
       />
+      {a?.goalie.stats.gsax60 !== undefined || h?.goalie.stats.gsax60 !== undefined ? (
+        <>
+          <CardMetric label="GSAx/60" description="Goals saved above expected per 60 matched minutes"
+            population="goalies" populationNote="minimum 5 matched appearances"
+            ranks={{ away: a?.goalie.ranks?.gsax60, home: h?.goalie.ranks?.gsax60 }}
+            away={a?.goalie.stats.gsax60} home={h?.goalie.stats.gsax60} />
+          <CardMetric label="Adj GSAx/60" description="GSAx/60 with 600 neutral minutes added to reduce small-sample swings"
+            population="goalies" populationNote="minimum 5 matched appearances"
+            ranks={{ away: a?.goalie.ranks?.adjusted_gsax60, home: h?.goalie.ranks?.adjusted_gsax60 }}
+            away={a?.goalie.stats.adjusted_gsax60} home={h?.goalie.stats.adjusted_gsax60} />
+          <CardMetric label="Rest days" neutral digits={0} description="Full days off since the last appearance, as of the pregame data cutoff"
+            away={a?.goalie.stats.rest_days} home={h?.goalie.stats.rest_days} />
+        </>
+      ) : null}
       {live && <PregameOdds game={game} odds={odds} />}
     </div>
   );
@@ -835,6 +851,7 @@ function GoaliePanel({ side }: { side: Side }) {
       (choice || String(side.starter.player_id || side.goalies[0]?.id)),
   );
   const stats = selected?.summary;
+  const context = selected?.goalie_context;
   return (
     <div className="goalie-panel">
       <div className="section-heading">
@@ -872,23 +889,35 @@ function GoaliePanel({ side }: { side: Side }) {
           ["sv", "SV%", 3],
           ["gaa", "GAA", 2],
           ["gsax", "GSAx", 2],
+          ["gsax60", "GSAx/60", 2],
+          ["adjusted_gsax60", "Adj GSAx/60", 2],
+          ["trend_5", "L5 Δ / 60", 2],
+          ["rest_days", "Rest days", 0],
         ].map(([key, label, digits]) => (
           <div key={key}>
             <span
               title={
                 key === "gsax"
                   ? "Goals saved above expected: expected goals against minus actual goals, all strengths. Source: MoneyPuck."
-                  : undefined
+                  : key === "adjusted_gsax60" ? "GSAx per 60 with 600 neutral minutes added"
+                  : key === "trend_5" ? "Last five GSAx/60 minus season GSAx/60"
+                  : key === "rest_days" ? "Full days off since any appearance, including relief" : undefined
               }
             >
               {label}
             </span>
-            <strong>{fmt(stats?.[key], Number(digits))}</strong>
+            <strong>
+              {key === "trend_5" && (context?.trend_5 ?? 0) >= .005 && "+"}
+              {fmt((key === "trend_5" || key === "rest_days" ? context : stats)?.[key], Number(digits))}
+            </strong>
           </div>
         ))}
       </div>
+      {context && <p className="footnote">
+        Prior 7 days · {fmt(context.starts_7d, 0)} {context.starts_7d === 1 ? "start" : "starts"} · {fmt(context.shots_7d, 0)} shots faced
+      </p>}
       <p className="footnote">
-        GSAx: {stats?.advanced_games || 0} matched appearances{" "}
+        GSAx · {fmt(stats?.advanced_games, 0)}/{fmt(stats?.games, 0)} matched appearances · {fmt(stats?.advanced_minutes, 0)} min{" "}
         <span className="divider">/</span>{" "}
         <a
           href="https://moneypuck.com/data.htm"
@@ -1472,6 +1501,10 @@ function Matchup() {
                     Starter updates <ExternalLink size={12} />
                   </a>
                 </div>
+                <p className="goalie-method">
+                  Adj GSAx/60 adds 600 neutral minutes to the selected window. L5 Δ shows the last five
+                  GSAx/60 minus the season rate. Workload uses games before {data.game.date < data.as_of ? data.game.date : data.as_of}.
+                </p>
                 <div className="two-columns">
                   <GoaliePanel key={`${id}-away`} side={data.away} />
                   <GoaliePanel key={`${id}-home`} side={data.home} />

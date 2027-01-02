@@ -1,5 +1,6 @@
 import asyncio
 import time
+import pytest
 
 from backend.cache import Feed, Store
 from backend.goalies import goalie_windows, goalies_dashboard
@@ -29,6 +30,39 @@ def test_windows_weight_saves_time_and_expected_goals():
     assert season['wins'] == 1 and season['losses'] == 1 and season['ot_losses'] == 0
     assert season['shots_against'] == 50 and season['saves'] == 47
     assert season['advanced_games'] == 2
+    assert season['advanced_minutes'] == 80
+    assert season['gsax60'] == pytest.approx(1.125)
+    assert season['adjusted_gsax60'] == pytest.approx(1.5 * 60 / 680)
+    assert season['trend_5'] is None
+
+
+def test_rate_and_trend_use_only_covered_minutes_and_prior_appearances():
+    rows = [game(i) for i in range(1, 10)] + [game(10, gamesStarted=0, timeOnIce=600, shotsAgainst=4),
+                                              game(11, shotsAgainst=99)]
+    advanced = [dict(gameId=str(g['gameId']), xGoals=2, goals=3 if i < 5 else 2)
+                for i, g in enumerate(rows)]
+    windows = goalie_windows(rows, advanced, '2025-11-11')
+    base = windows['season']
+    assert base['games'] == 10 and base['advanced_minutes'] == 550
+    assert base['starts_7d'] == 6 and base['shots_7d'] == 202 and base['rest_days'] == 0
+    assert windows['last5']['gsax60'] == 0
+    assert base['trend_5'] == pytest.approx(5 * 60 / 550)
+    advanced[9]['xGoals'] = None
+    partial = goalie_windows(rows, advanced, '2025-11-11')['season']
+    assert partial['advanced_games'] == 9 and partial['advanced_minutes'] == 540
+    assert partial['gsax60'] == pytest.approx(-5 / 9)
+    assert partial['adjusted_gsax60'] == pytest.approx(-5 / 19)
+    assert partial['trend_5'] is None
+
+
+def test_workload_distinguishes_inactivity_from_missing_data():
+    idle = goalie_windows([game(1)], None, '2025-11-09')['season']
+    assert (idle['rest_days'], idle['shots_7d'], idle['starts_7d']) == (7, 0, 0)
+    assert idle['gsax60'] is None and idle['adjusted_gsax60'] is None
+    short = goalie_windows([game(2, shotsAgainst=None)], [], '2025-11-09')['season']
+    assert short['rest_days'] == 6 and short['shots_7d'] is None and short['starts_7d'] == 1
+    empty = goalie_windows([game(9)], [], '2025-11-09')['season']
+    assert all(empty[k] is None for k in ('rest_days', 'shots_7d', 'starts_7d'))
 
 
 def test_cutoff_relief_and_missing_moneypuck_stay_blank():

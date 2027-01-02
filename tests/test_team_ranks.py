@@ -33,7 +33,7 @@ def test_slate_ranks_include_all_32_teams_not_only_the_two_playing():
 
         async def stats(self, report, season, **kwargs):
             assert season == 20262027
-            assert kwargs['is_game'] is False
+            assert kwargs['is_game'] == (report == 'goalie/summary')
             rows = [{'teamId': i, 'gamesPlayed': 2, 'goalsForPerGame': i,
                      'goalsAgainstPerGame': i, 'shotsForPerGame': i, 'powerPlayPct': i / 100}
                     for i in range(1, 33)] if report == 'team/summary' else []

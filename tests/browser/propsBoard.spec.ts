@@ -138,6 +138,88 @@ function scoredBoard() {
   return data;
 }
 
+test("wide pairs cannot anchor either side, even when they are the only prices", () => {
+  const data = scoredBoard();
+  const lines = data.games[123].frames.at(-1)!.prices[18].shots;
+  const quotes = lines[0][2] = [
+    ["fd", "over", -390, -398, false], ["fd", "under", -335, -342, false],
+  ];
+  for (const side of ["over", "under"] as const) {
+    const [row] = buildRows(data, "shots", side, "");
+    expect(row.fair).toMatchObject({ value: null, n: 0, confidence: "Low" });
+    expect(row.score).toMatchObject({ price: 0, weight: 0.4 });
+    expect(row.quote.price).toBe(side === "over" ? -390 : -335);
+    expect(row.offers[0].pair?.excluded).toBe("Wide");
+  }
+  const row = () => buildRows(data, "shots", "over", "")[0];
+  quotes[0][2] = quotes[1][2] = -150;
+  expect(row().fair).toMatchObject({ n: 1, margin: 20, value: 50 });
+  quotes[0][2] = -151;
+  expect(row().fair.n).toBe(0);
+  lines.push(["player_shots_on_goal_alternate", 2.5, [
+    ["fd", "over", -110, -110, false], ["fd", "under", -110, -110, false],
+  ]]);
+  expect(row().fair).toMatchObject({ n: 1, value: 50 });
+});
+
+test("confidence measures usable pairs, freshness and median margin independently of the displayed book", () => {
+  const data = scoredBoard();
+  const game = data.games[123];
+  const quotes = game.frames.at(-1)!.prices[18].shots[0][2];
+  const fair = () => buildRows(data, "shots", "over", "novig")[0].fair;
+  expect(fair()).toMatchObject({ n: 3, confidence: "High" });
+  game.status = "stale";
+  expect(fair().confidence).toBe("Low");
+  game.eligible = false;
+  expect(fair().confidence).toBe("High");
+  for (const q of quotes.slice(0, 4)) q[2] = -140;
+  expect(fair()).toMatchObject({ n: 3, confidence: "Medium" });
+  quotes[0][4] = true;
+  expect(fair()).toMatchObject({ n: 2, confidence: "Medium" });
+  quotes[2][4] = quotes[4][4] = true;
+  expect(fair()).toMatchObject({ n: 0, confidence: "Low", value: null });
+});
+
+test("market quality labels, margin explanation and filter stay local", async ({ page }) => {
+  const data = scoredBoard();
+  const lines = data.games[123].frames.at(-1)!.prices[18].shots;
+  lines[1][2] = [["fd", "over", -390, -398, false], ["fd", "under", -335, -342, false]];
+  let requests = 0;
+  await page.route("**/api/**", route => {
+    requests++;
+    return route.fulfill({ json: data });
+  });
+  await page.goto("/props?date=" + date);
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({width, height: 900});
+    await page.getByLabel("Line", { exact: true }).selectOption("all");
+    const low = page.locator(".pb-row").filter({ hasText: "-390" });
+    await expect(low.locator(".pb-confidence")).toHaveText("Low · 0");
+    await low.click();
+    await expect(page.locator(".pb-offer").last()).toContainText("56.6%Wide");
+    await expect(page.locator(".pb-detail")).toContainText("Margin above 20%");
+    await page.getByLabel("Hide low confidence").check();
+    await expect(low).toHaveCount(0);
+    await expect(page.locator(".pb-confidence")).toHaveText("High · 3");
+    await page.getByRole("button", {name: "Reset filters"}).click();
+    await expect(page.getByLabel("Hide low confidence")).not.toBeChecked();
+  }
+  expect(requests).toBe(1);
+});
+
+test("the confidence filter ages a pregame snapshot without an odds refresh", async ({page}) => {
+  const data = scoredBoard();
+  await page.clock.install({time: new Date(date + "T12:59:50Z")});
+  await page.route("**/api/**", route => route.fulfill({json: data}));
+  await page.goto("/props?date=" + date);
+  await expect(page.locator(".pb-confidence")).toHaveText("High · 3");
+  await page.getByLabel("Hide low confidence").check();
+  await page.clock.fastForward(12000);
+  await expect(page.locator(".pb-row")).toHaveCount(0);
+  await page.getByLabel("Hide low confidence").uncheck();
+  await expect(page.locator(".pb-confidence")).toHaveText("Low · 3");
+});
+
 test("score uses net selected price, independent consensus, disjoint samples and side-aware usage", () => {
   const data = scoredBoard();
   const [best, alternate] = buildRows(data, "shots", "over", "");

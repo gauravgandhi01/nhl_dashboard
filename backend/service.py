@@ -9,7 +9,7 @@ from .cache import Feed
 from .player_identity import resolve_player
 from .signals import flag_context, matchup_signals
 from .providers import ALIASES, TEAM_NAMES, Providers, starter_for
-from .stats import (advanced_summary, in_season, season_for_date, goalie_summary, match_player, normalized_name,
+from .stats import (advanced_summary, in_season, season_for_date, goalie_windows, goalie_profiles, match_player, normalized_name,
                     number, recent, rest_context, season_label, team_summary, card_team_stats, last_five, card_goalie,
                     goalie_league_ranks, league_ranks)
 
@@ -306,7 +306,7 @@ class Dashboard:
             sources.append(league)
             stats_season = season
             goalie_stats, mp_teams, mp_goalies = await asyncio.gather(
-                self.p.stats('goalie/summary', stats_season, is_game=False),
+                self.p.stats('goalie/summary', stats_season, is_game=True),
                 self.p.mp('teams', stats_season),
                 self.p.mp('goalies', stats_season))
             sources.extend([goalie_stats, mp_teams, mp_goalies])
@@ -321,10 +321,8 @@ class Dashboard:
                      for tid, (_, schedule) in contexts.items()}
             form_game_ids = {entry['game_id'] for form in forms.values() for entry in form}
             if form_game_ids:
-                historical_goalies = await self.p.stats('goalie/summary', season)
-                sources.append(historical_goalies)
                 starters_by_game = defaultdict(list)
-                for row in historical_goalies.data or []:
+                for row in goalie_stats.data or []:
                     if row.get('gameId') in form_game_ids and number(row.get('gamesStarted')) == 1:
                         abbrev = ALIASES.get(row.get('teamAbbrev'), row.get('teamAbbrev'))
                         starters_by_game[(str(row.get('gameId')), abbrev)].append(row)
@@ -344,7 +342,8 @@ class Dashboard:
                     advanced_rows[abbrev].append(row)
             advanced_stats = {abbrev: advanced_summary(rows) for abbrev, rows in advanced_rows.items()}
             advanced_ranks = league_ranks(advanced_stats, ['xgf_pct'])
-            goalie_ranks = goalie_league_ranks(goalie_stats.data or [], mp_goalies.data or [])
+            profiles = goalie_profiles(goalie_stats.data, mp_goalies.data, min(date, today_et()), season)
+            goalie_ranks = goalie_league_ranks(profiles)
             flags = await card_flags(self.p, [g for g in games if int(g['season']) == season],
                                      season, sources, {tid: ctx[1] for tid, ctx in contexts.items()}, mp_teams)
             for game in games:
@@ -362,7 +361,7 @@ class Dashboard:
                                                   **advanced_ranks.get(game[side + 'Team']['abbrev'], {})},
                                         'form': forms[tid],
                                         'goalie': card_goalie(starters[side], (roster.data or {}).get('goalies', []),
-                                                              goalie_stats.data or [], mp_goalies.data or [], goalie_ranks),
+                                                              profiles, goalie_ranks),
                                         **flags[game['id'], tid]}
                 comparisons[str(game['id'])] = comparison
         next_date = None if any(playable_game(g) for g in games) else await self.next_game_date(date)
@@ -458,12 +457,13 @@ class Dashboard:
             goalie_feed = await self.p.stats('goalie/summary', season)
         sources.append(goalie_feed)
         for goalie in goalie_players:
-            samples = recent([r for r in goalie_feed.data or [] if r['playerId'] == goalie['id']
-                              and r.get('gameDate', '') <= today_et() and (number(r.get('timeOnIce')) or 0) > 0
-                              and (r['gameId'] != game['id'] or game.get('gameState') in ['OFF', 'FINAL'])], window)
-            gids = {str(r['gameId']) for r in samples}
-            advanced_samples = [r for r in mp_goalies.data or [] if r['playerId'] == str(goalie['id']) and r['gameId'] in gids]
-            goalie['summary'] = goalie_summary(samples, advanced_samples)
+            pid = str(goalie['id'])
+            rows_for_goalie = [r for r in goalie_feed.data or [] if str(r.get('playerId')) == pid]
+            mp_rows = None if mp_goalies.data is None else [
+                r for r in mp_goalies.data if str(r.get('playerId')) == pid]
+            windows = goalie_windows(rows_for_goalie, mp_rows, cutoff, season)
+            goalie['summary'] = windows[window]
+            goalie['goalie_context'] = windows['season']
         starter = {**starter, 'player_id': match_player(starter['name'], goalie_players)}
         team_injuries = []
         for group in (injuries.data or {}).get('injuries', []):

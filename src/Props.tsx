@@ -13,8 +13,10 @@ import { TeamLogo } from "./TeamLogo";
 import { gameLogRows } from "./lineCounts";
 import {
   buildRows,
+  highConfidenceMarginPct,
   implied,
   markets,
+  maxPairMarginPct,
   minimumOdds,
   type BoardData,
   type BoardGame,
@@ -243,6 +245,21 @@ function ScoreDetail({ row }: { row: BoardRow }) {
   );
 }
 
+function Confidence({ fair }: { fair: BoardRow["fair"] }) {
+  const { confidence, n, margin, stale } = fair;
+  const label = [
+    confidence + " market confidence",
+    n + (n === 1 ? " qualifying book" : " qualifying books"),
+    margin != null && pct(margin) + " median margin",
+    stale && "Older pregame snapshot",
+  ].filter(Boolean).join(" · ");
+  return (
+    <b className="pb-confidence" data-level={confidence} title={label} aria-label={label}>
+      {confidence} · {n}
+    </b>
+  );
+}
+
 function Detail({ row, date }: { row: BoardRow; date: string }) {
   const log = gameLogRows(row.player.log, row.market, row.point);
   const obs = [...row.observations].reverse();
@@ -328,10 +345,16 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
       </section>
       <section>
         <h3>All books · {row.point}</h3>
+        <p>
+          {row.fair.confidence} market confidence · {row.fair.n} qualifying {row.fair.n === 1 ? "book" : "books"}
+          {row.fair.margin != null && " · " + pct(row.fair.margin) + " median margin"}
+          {row.fair.stale && " · Older pregame snapshot"}
+        </p>
         <div className="pb-offer">
           <span>Book</span>
           <span>Over</span>
           <span>Under</span>
+          <span>Margin</span>
           <span>No-vig</span>
         </div>
         {row.offers.map((o) => (
@@ -349,20 +372,23 @@ function Detail({ row, date }: { row: BoardRow; date: string }) {
                 </PriceTag>
               );
             })}
-            <span>{pct(o.pair?.value)}</span>
+            <span title={o.pair && `Raw pair · Over ${american(o.pair.over.price)} / Under ${american(o.pair.under.price)}`}>
+              {pct(o.pair?.margin)}
+            </span>
+            <span className={o.pair?.excluded ? "warning" : ""}>
+              {o.pair?.excluded ?? pct(o.pair?.value)}
+            </span>
           </div>
         ))}
-        <p>
-          {row.fair.n
-            ? "Median of " +
-              row.fair.n +
-              " paired " +
-              (row.fair.n === 1 ? "book" : "books") +
-              " for the " +
-              row.side +
-              "."
-            : "No qualifying two-sided market for this line."}
-        </p>
+        <p>{row.fair.n
+          ? `No-vig for the ${row.side} is the median of qualifying pairs. Margin uses raw prices from one market, even when the best prices differ.`
+          : "No qualifying two-sided market for this line."}</p>
+        {row.offers.some(o => o.pair?.excluded === "Wide") && (
+          <p>Wide · Margin above {maxPairMarginPct}%. The prices remain available, but the pair is excluded from consensus.</p>
+        )}
+        {row.offers.some(o => o.pair?.excluded === "Older") && (
+          <p>Older · At least one side was an hour old or missing its timestamp at capture. Pair excluded.</p>
+        )}
         {row.offers.some(o => [o.over, o.under].some(q => q && !eligibleSize(q))) && (
           <p>Amber · Novig size below ${minimumWin} net win or unknown. Comparison only.</p>
         )}
@@ -435,15 +461,17 @@ function useBoard(date: string, suggested: boolean) {
     void load();
     return () => controller.current?.abort();
   }, [date, suggested]);
-  // Lock at scheduled start even when prices have not changed.
+  // Age the saved snapshot and lock at scheduled start without fetching odds.
   const [now, setNow] = useState(Date.now);
   const data = useMemo(() => {
     if (!snapshot || !!snapshot.suggestions !== suggested) return undefined;
     const games = Object.fromEntries(
-      Object.entries(snapshot.games).map(([id, game]) => [
-        id,
-        game.eligible && Date.parse(game.start) <= now ? { ...game, eligible: false } : game,
-      ]),
+      Object.entries(snapshot.games).map(([id, game]) => {
+        if (game.eligible && Date.parse(game.start) <= now) return [id, { ...game, eligible: false }];
+        if (game.eligible && game.status === "available" && game.retrieved_at &&
+            Date.parse(game.retrieved_at) + 3600000 <= now) return [id, { ...game, status: "stale" }];
+        return [id, game];
+      }),
     );
     return { ...snapshot, games };
   }, [snapshot, now, suggested]);
@@ -451,7 +479,10 @@ function useBoard(date: string, suggested: boolean) {
     const next = Math.min(
       ...Object.values(data?.games || {})
         .filter((g) => g.eligible)
-        .map((g) => Date.parse(g.start)),
+        .flatMap((g) => [
+          Date.parse(g.start),
+          g.status === "available" && g.retrieved_at ? Date.parse(g.retrieved_at) + 3600000 : Infinity,
+        ]).filter(Number.isFinite),
     );
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(
@@ -503,6 +534,7 @@ function Board({ date }: { date: string }) {
   const [expanded, setExpanded] = useState("");
   const [pins, setPins] = useState(readPins);
   const [saved, setSaved] = useState(false);
+  const [hideLow, setHideLow] = useState(false);
   const [moreFilters, setMoreFilters] = useState(false);
   function reset() {
     setSearch("");
@@ -515,6 +547,7 @@ function Board({ date }: { date: string }) {
     setPrice("");
     setScope("");
     setSaved(false);
+    setHideLow(false);
     setExpanded("");
     setSort("last10");
     setAsc(false);
@@ -556,6 +589,7 @@ function Board({ date }: { date: string }) {
         (!game || String(r.game.game_id) === game) &&
         (line === "main" ? r.main : line === "all" || r.point === Number(line)) &&
         (!saved || pins.includes(r.player.id)) &&
+        (!hideLow || r.fair.confidence !== "Low") &&
         (!position || r.player.position === position) &&
         (!scope ||
           (scope === "upcoming"
@@ -572,7 +606,7 @@ function Board({ date }: { date: string }) {
   const [limit, setLimit] = useState(60);
   useEffect(
     () => setLimit(60),
-    [market, side, book, line, game, search, position, rate, minScore, price, scope, saved, sort, asc],
+    [market, side, book, line, game, search, position, rate, minScore, price, scope, saved, hideLow, sort, asc],
   );
   const latest = selected
     .map((g) => g.retrieved_at)
@@ -687,6 +721,10 @@ function Board({ date }: { date: string }) {
           <button className="pb-saved" aria-pressed={saved} onClick={() => setSaved(!saved)}>
             <Star size={13} fill={saved ? "currentColor" : "none"} /> Saved {pins.length || ""}
           </button>
+          <label className="pb-hide-low">
+            <input type="checkbox" checked={hideLow} onChange={e => setHideLow(e.target.checked)} />
+            Hide low confidence
+          </label>
           <button className="pb-reset" onClick={reset}>
             Reset filters
           </button>
@@ -812,7 +850,16 @@ function Board({ date }: { date: string }) {
             to win ${minimumWin} net. Both sides must qualify for Novig to influence no-vig. Hover to see size.
             Best odds favor fresh quotes, then the highest payout after fees. Implied
             uses the displayed American price. No-vig is the median across books after removing the margin
-            from each matching pair.
+            from each qualifying pair.
+          </p>
+          <p>
+            Market confidence describes the no-vig estimate. The number beside it counts qualifying books.
+            A pair needs two fresh prices from the same market at capture. Margin is the sum of both raw
+            implied probabilities minus 100%. Pairs above {maxPairMarginPct}% are excluded from consensus.
+            High requires at least three books and a median margin of {highConfidenceMarginPct}% or less.
+            Fewer than two books or an older pregame snapshot means Low. All other markets are Medium.
+            Locked games show confidence at capture. The sportsbook filter changes the displayed price while
+            consensus uses all qualifying books.
           </p>
           <p>
             Move compares the same side and line at one sharp book, in percentage points since first seen.
@@ -926,6 +973,7 @@ function Board({ date }: { date: string }) {
                       <small title={`No-vig · ${row.fair.n} paired ${row.fair.n === 1 ? "book" : "books"}`}>
                         {pct(row.fair.value)}
                       </small>
+                      <Confidence fair={row.fair} />
                     </td>
                     <td
                       data-label="Move"

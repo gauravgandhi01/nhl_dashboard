@@ -146,23 +146,25 @@ def test_slate_card_goalie_includes_normalized_gsax():
             if report == 'team/summary':
                 return Feed([{'teamId': 1, 'gamesPlayed': 1}, {'teamId': 2, 'gamesPlayed': 1}], 'NHL Stats', report)
             if report == 'goalie/summary':
-                return Feed([{'playerId': 10, 'gamesPlayed': 5, 'savePct': .91, 'goalsAgainstAverage': 2.5},
-                             {'playerId': 20, 'gamesPlayed': 5, 'savePct': .9, 'goalsAgainstAverage': 2.8},
-                             {'playerId': 30, 'gamesPlayed': 8, 'savePct': .95, 'goalsAgainstAverage': 1.8},
-                             {'playerId': 40, 'gamesPlayed': 0, 'savePct': .99, 'goalsAgainstAverage': 1.0}], 'NHL Stats', report)
+                assert kwargs['is_game']
+                return Feed([dict(playerId=pid, gameId=2026020000+i, gameDate=f'2026-09-{i:02}',
+                                  timeOnIce=3600, saves=saves, shotsAgainst=100, goalsAgainst=100-saves)
+                             for pid, saves in [(10, 91), (20, 90), (30, 95), (40, 99)]
+                             for i in range(1, 2 if pid == 40 else 6)], 'NHL Stats', report)
             return Feed([], 'NHL Stats', report)
 
         async def mp(self, kind, *args):
-            data = [{'playerId': '10', 'gameId': '1', 'xGoals': 3, 'goals': 1},
-                    {'playerId': '20', 'gameId': '1', 'xGoals': 2, 'goals': 3},
-                    {'playerId': '30', 'gameId': '1', 'xGoals': 4, 'goals': 1}] if kind == 'goalies' else []
+            data = [dict(playerId=str(pid), gameId=str(2026020000+i), xGoals=xg if i == 1 else 1, goals=1)
+                    for pid, xg in [(10, 3), (20, 0), (30, 4)] for i in range(1, 6)] if kind == 'goalies' else []
             return Feed(data, 'MoneyPuck', kind)
 
     async def scenario():
         slate = await Dashboard(Fake()).slate('2026-09-29')
         card = slate['comparisons']['2026020001']
         assert card['away']['goalie']['stats']['gsax'] == 2
-        assert card['away']['goalie']['advanced_games'] == 1
+        assert card['away']['goalie']['advanced_games'] == 5
+        assert card['away']['goalie']['stats']['gsax60'] == .4
+        assert card['away']['goalie']['ranks']['adjusted_gsax60'] == {'rank': 2, 'eligible': 3}
         assert card['home']['goalie']['stats']['gsax'] == -1
         assert card['away']['goalie']['ranks']['sv'] == {'rank': 2, 'eligible': 3}
         assert card['home']['goalie']['ranks']['gaa'] == {'rank': 3, 'eligible': 3}
@@ -416,6 +418,9 @@ def test_last_ten_excludes_live_game_and_preserves_advanced_coverage():
                     for i in range(1, 13)]
             rows += [{**r, 'teamId': 6, 'playerId': 99, 'powerPlayGoalsFor': 0, 'ppGoalsAgainst': 2}
                      for r in rows]
+            if report == 'goalie/summary':
+                for row in rows:
+                    row['gameId'] += 2025020000
             return Feed(rows, 'NHL Stats', 'https://test.local/' + report)
         async def nhl(self, path, *args):
             data = {'goalies': [{'id': 5, 'firstName': {'default': 'Test'}, 'lastName': {'default': 'Goalie'}, 'positionCode': 'G'}]}
@@ -427,7 +432,7 @@ def test_last_ten_excludes_live_game_and_preserves_advanced_coverage():
     async def scenario():
         advanced = [{'team': 'CAR', 'gameId': str(i), 'xGoalsFor': 2, 'xGoalsAgainst': 1,
                      'iceTime': 3000, 'shotAttemptsFor': 40, 'shotAttemptsAgainst': 30} for i in range(1, 10)]
-        goalie_advanced = [{'playerId': '5', 'gameId': str(i), 'xGoals': 1.5, 'goals': 1} for i in range(1, 10)]
+        goalie_advanced = [{'playerId': '5', 'gameId': str(2025020000+i), 'xGoals': 1.5, 'goals': 1} for i in range(1, 10)]
         result, _ = await Dashboard(Fake()).team(
             {'id': 12, 'season': 20252026, 'gameDate': '2025-12-12', 'gameState': 'LIVE', 'awayTeam': {'id': 12, 'abbrev': 'CAR'}},
             'away', 20252026, 'last10', Feed(advanced, 'MP', 'mp'), Feed(goalie_advanced, 'MP', 'mp-g'), Feed([], 'MP', 'mp-s'),

@@ -55,6 +55,7 @@ export type Player = {
   headshot?: string;
   stats: Stats;
   summary?: Stats;
+  goalie_context?: Stats;
 };
 export type Log = {
   gameId: number;
@@ -115,7 +116,7 @@ export type CardSide = FlagSide & {
     name: string | null;
     basis: string;
     stats: Stats;
-    advanced_games: number;
+    advanced_games: number | null;
     ranks?: Record<string, { rank: number | null; eligible: number }>;
   };
 };

@@ -7,12 +7,12 @@ last-five form, and goalie statistics; season/last-10 team statistics, MoneyPuck
 Slate cards show league ranks between each stat and its label. Team ranks cover
 5-on-5 expected-goal share, goals for/against per game, shots per game, and power
 play, using every NHL team, including teams off the slate. Goalie ranks cover
-save percentage, goals-against average, and goals saved above expected, using
-every goalie with at least one game played this season, including goalies who
-are not in the game. Lower goals against and lower GAA rank better; ties share a
-rank (1, 1, 3). Missing stats, teams without games, and goalies without playing
-time are unranked. Colors follow those ranks. Appearances stay a sample count
-and are not colored. Hover a rank for how many teams or goalies have that stat.
+save percentage, GAA, total GSAx, GSAx/60 and adjusted GSAx/60. Cards and
+the Goalies tab use the same league pool, including goalies off the slate or
+no longer on a current roster. SV% and GAA require five appearances. GSAx
+metrics require five matched appearances. Lower goals against and lower GAA
+rank better. Ties share a rank (1, 1, 3). Missing and unqualified values
+remain unranked. Hover a rank to see the number of eligible peers.
 
 The slate keeps the Upcoming / Started / Final control. Back-to-back and
 confirmed-starter filters combine with it. Back-to-back matches either team’s
@@ -96,15 +96,27 @@ night, not that the goalie is the announced starter. When one goalie on that tea
 is Confirmed, On slate keeps that goalie and leaves off the other goalies from his
 team. A Confirmed or Likely tag
 appears only when Daily Faceoff names that goalie for the game. The name column
-includes the win-loss-overtime record for the selected window. Columns are
-appearances, save percentage, goals-against
-average, shutouts, MoneyPuck goals saved above expected, shots against, and saves.
-Last 5, Last 10, and Season use the same cutoff as skaters. Save percentage and
-goals saved above expected color higher values as better; goals-against average
-colors a lower number as better. Those colors use goalies in the current list with
-5+ appearances. There are no goalie odds. Rates come from the NHL goalie game
-summary (saves, shots, goals, and time on ice summed, not averaged) and the
-MoneyPuck goalie ZIP. A missing MoneyPuck game stays blank.
+includes the win-loss-overtime record for the selected window. Season sorts on ranked
+metrics put qualifiers first. **Qualified only** applies the five-game minimum,
+using matched appearances for GSAx sorts. Neither team filters nor On slate
+change league ranks. Last 5 and Last 10 compare rates with the goalie's own
+season. NHL totals weight SV% by shots and GAA by ice time.
+
+- **GSAx/60** divides all-strength MoneyPuck goals saved above expected by
+  matched NHL ice time in hours. Each regular-season appearance needs a unique
+  MoneyPuck game with both expected and actual goals. Expand a row for matched
+  games and minutes. Missing coverage contributes neither goals nor minutes.
+- **Adj/60** adds 600 minutes at zero GSAx to the denominator. This dampens
+  short samples using the same prior as the player prop goalie adjustment.
+  It is a comparison statistic. No prediction or pricing model changes.
+- **L5 Δ** is last-five GSAx/60 minus season GSAx/60, including those five in
+  the baseline. It requires five matched recent appearances and at least one
+  earlier match. Positive values indicate an improvement over the season rate.
+- **Rest** counts full days since the most recent appearance, including relief.
+  **GS 7d** counts starts and **SA 7d** counts all shots faced in the prior
+  seven calendar days. Workload and L5 Δ stay fixed across window changes.
+  All full-game goalie views use games strictly before the selected date or
+  today (Eastern), whichever comes first. Future slates show known rest only.
 
 - NHL Web/Stats: schedules, scores, regular-season statistics, and current rosters.
 - [MoneyPuck](https://moneypuck.com/data.htm): published team game CSV and goalie
@@ -543,8 +555,24 @@ in the current season.
   For raw implied probability P, the all-in cost is P + 0.03 × P × (1 − P).
   Hover to see the original quote. Implied probability uses the displayed price.
   No-vig takes the median after normalizing
-  each book’s matching two-sided market, with one pair per book. Historical rates
+  each book’s qualifying two-sided market, with one pair per book. Historical rates
   describe observed results and do not predict outcomes.
+- **Market confidence** appears below no-vig alongside the number of qualifying books.
+  Both raw prices must belong to the same book, source market and threshold, pass
+  the price and Novig size checks, and be under an hour old at capture. The margin
+  is the sum of the two raw implied probabilities minus 100%. Exactly 20% qualifies.
+  A wider pair can still supply an individual price, but cannot influence consensus
+  or count toward Suggested’s three-book minimum. Expand **All books** to see
+  margins and exclusions (Wide, Size or Older). A dash in the margin column
+  means no matching pair. With no qualifying pairs, no-vig stays blank.
+- **High** requires at least three qualifying books and a median margin at or
+  below 10%. **Low** means fewer than two qualifying books or a stale pregame
+  snapshot. Other markets are **Medium**. Locked games use freshness at capture.
+  **Hide low confidence** filters locally. These labels measure market coverage,
+  not the chance of a hit. The sportsbook filter affects the displayed price
+  independently. Set `maxPairMarginPct`, `highConfidenceMarginPct` and
+  `minimumOdds` in `config/prop_model.json`, then rebuild and restart to change
+  the defaults.
 - Movement compares the first retained and latest implied probabilities for the
   same sharp book, player, game, source market, threshold and side. The Move column
   names the first tracked book with a matching comparison. Select a book to
@@ -631,7 +659,9 @@ screen isn't run. Past dates show the original selections.
 - The screen considers regular-season half lines on shots, assists, points and goals,
   including equivalent anytime scorer quotes. Both the snapshot and the
   quotes must be less than an hour old. At least three distinct books must
-  have matching two-sided markets. The median no-vig probability anchors
+  have matching two-sided markets. Starting with V4, pairs must pass the same
+  margin and minimum odds checks as the Board. Saved picks retain their original
+  estimates and book counts. The median no-vig probability anchors
   the estimate. The best after-fee payout must be between 1.50 and 3.50
   decimal. Its break-even probability may be at most one percentage point
   above consensus or seven below it.

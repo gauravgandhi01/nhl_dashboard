@@ -15,6 +15,8 @@
 .pb button:hover:not(:disabled), .pb summary:hover { color:white; }
 .pb button[aria-pressed=true].pb-saved, .pb-name button[aria-pressed=true] { color:var(--amber); }
 .pb .pb-reset { margin-left:auto; font-size:11px; color:var(--muted); }
+.pb-hide-low { display:flex; align-items:center; gap:6px; cursor:pointer; color:#cdd0d5; font-size:12px; }
+.pb-hide-low input { margin:0; accent-color:var(--green); }
 .pb-filters { margin-top:12px; flex-wrap:wrap; }
 .pb select, .pb-filters label { height:33px; color:#cdd0d5; padding:0 8px; border:1px solid #34363b; background:#161719; border-radius:4px; }
 .pb select { flex:1 1 105px; min-width:105px; }
@@ -44,6 +46,9 @@
 .pb .pb-table th.pb-probabilities button { display:block; padding:0; line-height:20px; }
 .pb-table th.pb-probabilities button:hover { background:#292b2e; }
 .pb .pb-probabilities small { color:#adb4bf; font-size:11px; }
+.pb-confidence { display:block; margin-top:3px; font-size:10px; font-weight:550; color:var(--blue); }
+.pb-confidence[data-level=High] { color:var(--green); }
+.pb-confidence[data-level=Low] { color:var(--amber); }
 .pb-row { cursor:pointer; }
 .pb-row td { padding:9px 4px; }
 .pb-row.is-open td, .pb-table .pb-row:hover td { background:#202225; }
@@ -110,6 +115,7 @@
 .pb-chart { width:100%; height:54px; color:var(--blue); }
 .pb-offer, .pb-observation { display:grid; grid-template-columns:1.45fr repeat(3,1fr); gap:4px; padding:5px 0; border-bottom:1px solid #292b30; font-size:11px; text-align:right; }
 .pb-offer:first-of-type { color:var(--muted); }
+.pb-offer { grid-template-columns:minmax(24px,1fr) repeat(4,1fr); align-items:center; }
 .pb-offer span:first-child, .pb-observation span:first-child { text-align:left; }
 .pb-observation { grid-template-columns:1fr 2fr 1.3fr .75fr; }
 .pb-observation time { color:var(--muted); }
@@ -162,6 +168,7 @@
   .pb .pb-segment button { flex:1 0 auto; font-size:11px; padding:7px 5px; }
   .pb .pb-segment + .pb-segment button { padding-inline:9px; }
   .pb .pb-saved { font-size:11px; padding-inline:6px; }
+  .pb-hide-low { order:1; width:100%; font-size:11px; padding:4px; }
   .pb .pb-reset { margin:0; }
   .pb-filters { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px; }
   .pb-filters label { grid-column:span 2; }

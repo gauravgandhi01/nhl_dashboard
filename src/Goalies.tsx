@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { ArrowDown, ArrowUp, ChevronRight, RefreshCw, Search } from "lucide-react";
 import { RefreshMenu } from "./RefreshButton";
 import { todayEt } from "./dates";
-import { buildGoaliePeers, goalieCellFormat } from "./playerFormatting";
+import { qualifies, goalieCellFormat } from "./playerFormatting";
 import type { Source, Stats } from "./types";
 
 type Window = "last5" | "last10" | "season";
@@ -19,12 +19,15 @@ type Goalie = {
   starter_status?: string | null;
   season_label: string;
   windows: Record<Window, Stats>;
+  ranks?: Record<string, { rank: number | null; eligible: number }>;
   stats_source: Source;
   advanced_source: Source;
   roster_source: Source;
 };
 type Data = {
   date: string;
+  as_of?: string;
+  version?: number;
   goalies: Goalie[];
   games: { id: number }[];
   error: string | null;
@@ -33,13 +36,21 @@ type Data = {
 };
 const columns: { key: string; label: string; help: string; digits: number; lower?: boolean }[] = [
   { key: "games", label: "GP", digits: 0, help: "Appearances with time on ice" },
-  { key: "sv", label: "SV%", digits: 3, help: "Saves divided by shots against. Season colors: goalies in this list with 5+ appearances." },
-  { key: "gaa", label: "GAA", digits: 2, lower: true, help: "Goals against per 60 minutes. Lower is better. Season colors: goalies in this list with 5+ appearances." },
-  { key: "shutouts", label: "SO", digits: 0, help: "Shutouts" },
+  { key: "sv", label: "SV%", digits: 3, help: "Saves divided by shots against. Season rank among NHL goalies with 5+ appearances." },
+  { key: "gaa", label: "GAA", digits: 2, lower: true, help: "Goals against per 60 minutes. Lower is better. Season rank among NHL goalies with 5+ appearances." },
   { key: "gsax", label: "GSAx", digits: 2, help: "MoneyPuck expected goals against minus goals, all strengths. Higher is better." },
+  { key: "gsax60", label: "GSAx/60", digits: 2, help: "Goals saved above expected per 60 matched minutes" },
+  { key: "adjusted_gsax60", label: "Adj/60", digits: 2, help: "GSAx/60 with 600 neutral minutes added to reduce small-sample swings" },
+  { key: "trend_5", label: "L5 Δ", digits: 2, help: "Last five GSAx/60 minus season GSAx/60. Positive means improving." },
+  { key: "rest_days", label: "Rest", digits: 0, help: "Full days off since any appearance, including relief. Zero means played yesterday." },
+  { key: "starts_7d", label: "GS 7d", digits: 0, help: "Starts in the prior seven days" },
+  { key: "shots_7d", label: "SA 7d", digits: 0, help: "Shots faced in the prior seven days, including relief" },
+  { key: "shutouts", label: "SO", digits: 0, help: "Shutouts" },
   { key: "shots_against", label: "SA", digits: 0, help: "Shots against" },
   { key: "saves", label: "SV", digits: 0, help: "Saves" },
 ];
+const fixed = new Set(["trend_5", "rest_days", "starts_7d", "shots_7d"]);
+const metricWindow = (key: string, window: Window) => fixed.has(key) ? "season" : window;
 const pageCache = new Map<string, Data>();
 const today = todayEt;
 const numeric = (n: number | null | undefined, digits = 2) => n == null ? "--" : n.toFixed(digits);
@@ -100,19 +111,25 @@ export function Goalies() {
     const confirmedTeams = new Set(listed.filter((g) => g.starter_status === "Confirmed").map((g) => g.team));
     return listed.filter((g) => !confirmedTeams.has(g.team) || g.starter_status === "Confirmed");
   }, [played, scope]);
-  const peers = useMemo(() => buildGoaliePeers(scoped), [scoped]);
+  const [qualifiedOnly, setQualifiedOnly] = useState(false);
   const teams = [...new Set(scoped.map((g) => g.team))].sort();
   const teamValue = team === "all" || teams.includes(team) ? team : "all";
   const rows = useMemo(
-    () => scoped.filter((g) => (teamValue === "all" || g.team === teamValue) && `${g.name} ${g.team}`.toLowerCase().includes(search.toLowerCase()))
+    () => scoped.filter((g) => (!qualifiedOnly || qualifies(g, sort.key)) && (teamValue === "all" || g.team === teamValue) && `${g.name} ${g.team}`.toLowerCase().includes(search.toLowerCase()))
       .sort((a, b) => {
-        const av = a.windows[window][sort.key], bv = b.windows[window][sort.key];
+        const w = metricWindow(sort.key, window);
+        if (w === "season" && a.ranks?.[sort.key] && b.ranks?.[sort.key]) {
+          const diff = Number(b.ranks[sort.key].rank != null) - Number(a.ranks[sort.key].rank != null);
+          if (diff) return diff;
+        }
+        const av = a.windows[w][sort.key], bv = b.windows[w][sort.key];
         if (av == null || bv == null) return av == null ? (bv == null ? a.name.localeCompare(b.name) : 1) : -1;
         return (sort.desc ? bv - av : av - bv) || a.name.localeCompare(b.name);
       }),
-    [scoped, teamValue, search, sort, window],
+    [scoped, teamValue, search, sort, window, qualifiedOnly],
   );
-  const format = (key: string, n: number | null | undefined, digits = 2) => numeric(n, digits);
+  const format = (key: string, n: number | null | undefined, digits = 2) =>
+    key === "trend_5" && n != null && n >= .005 ? "+" + numeric(n, digits) : numeric(n, digits);
   const record = (s: Stats) => `(${["wins", "losses", "ot_losses"].map((k) => format(k, s[k], 0)).join("-")})`;
   return (
     <>
@@ -159,6 +176,24 @@ export function Goalies() {
         </div>
       ) : data && (
         <>
+          <div className="goalie-guide">
+            <label><input type="checkbox" checked={qualifiedOnly} onChange={e => setQualifiedOnly(e.target.checked)} />
+              Qualified only</label>
+            <span>League ranks · 5+ GP</span>
+            <span>Games before {data.as_of || date}</span>
+            <details>
+              <summary>How to read goalie stats</summary>
+              <p>Season ranks include every NHL goalie with five appearances. GSAx ranks require five
+                games matched to MoneyPuck. Qualified only applies that extra check when sorting by a GSAx metric.
+                Expand a goalie to check coverage.</p>
+              <p>Adj/60 adds 600 minutes at zero GSAx to the selected window. Short samples move closer to zero.
+                L5 Δ compares the last five GSAx/60 with the full season. It needs all five recent games and at
+                least one earlier match. Positive values mean more goals saved per 60.</p>
+              <p>Rest counts full days since any appearance. GS 7d and SA 7d show starts and shots faced
+                over seven days, including relief shots. These and L5 Δ stay fixed when switching windows.</p>
+            </details>
+          </div>
+          {data.version === 2 && <p className="player-missing warning">Restart the dashboard server to load goalie ranks and workload.</p>}
           {scope === "league" && data.schedule_available === false && (
             <p className="player-missing warning" role="status">Schedule unavailable. Matchups are hidden.</p>
           )}
@@ -232,28 +267,38 @@ export function Goalies() {
                             )}
                           </td>
                           {columns.map((c) => {
-                            const color = goalieCellFormat(g, window, c.key, peers);
-                            return <td key={c.key} className={color.className} title={color.title || undefined}>{format(c.key, stats[c.key], c.digits)}</td>;
+                            const w = metricWindow(c.key, window);
+                            const color = goalieCellFormat(g, w, c.key);
+                            const rank = w === "season" && g.ranks?.[c.key]?.rank;
+                            return <td key={c.key} className={color.className} title={color.title || c.help}>
+                              {format(c.key, g.windows[w][c.key], c.digits)}
+                              {rank && <small className="goalie-rank">#{rank}</small>}
+                            </td>;
                           })}
                         </tr>
                         {open && (
                           <tr className="player-expanded">
                             <td colSpan={columns.length + 2}>
                               <div>
+                                <div className="goalie-workload">
+                                  <span>Rest · {numeric(g.windows.season.rest_days, 0)}d</span>
+                                  <span>Prior 7 days · {numeric(g.windows.season.starts_7d, 0)} {g.windows.season.starts_7d === 1 ? "start" : "starts"} · {numeric(g.windows.season.shots_7d, 0)} shots faced</span>
+                                  <span>L5 Δ · {format("trend_5", g.windows.season.trend_5)} GSAx/60</span>
+                                </div>
                                 <table aria-label={`${g.name} form comparison`}>
                                   <thead>
                                     <tr>
                                       <th>Window</th>
-                                      {["GP", "W", "L", "OTL", "SV%", "GAA", "SO", "GSAx"].map((label) => <th key={label}>{label}</th>)}
+                                      {["GP", "W", "L", "OTL", "SV%", "GAA", "SO", "GSAx", "GSAx/60", "Adj/60", "MP GP", "MP min"].map((label) => <th key={label}>{label}</th>)}
                                     </tr>
                                   </thead>
                                   <tbody>
                                     {(["last5", "last10", "season"] as const).map((w) => (
                                       <tr key={w}>
                                         <td>{w === "last5" ? "Last 5" : w === "last10" ? "Last 10" : "Season"}</td>
-                                        {["games", "wins", "losses", "ot_losses", "sv", "gaa", "shutouts", "gsax"].map((k) => (
-                                          <td key={k} className={goalieCellFormat(g, w, k, peers).className} title={goalieCellFormat(g, w, k, peers).title || undefined}>
-                                            {format(k, g.windows[w][k], ["sv"].includes(k) ? 3 : ["gaa", "gsax"].includes(k) ? 2 : 0)}
+                                        {["games", "wins", "losses", "ot_losses", "sv", "gaa", "shutouts", "gsax", "gsax60", "adjusted_gsax60", "advanced_games", "advanced_minutes"].map((k) => (
+                                          <td key={k} className={goalieCellFormat(g, w, k).className} title={goalieCellFormat(g, w, k).title || undefined}>
+                                            {format(k, g.windows[w][k], ["sv"].includes(k) ? 3 : ["gaa", "gsax", "gsax60", "adjusted_gsax60"].includes(k) ? 2 : 0)}
                                           </td>
                                         ))}
                                       </tr>

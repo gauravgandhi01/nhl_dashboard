@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import math
 import unicodedata
-from datetime import date
+from collections import defaultdict
+from datetime import date, timedelta
 
 
 def number(value):
@@ -103,26 +104,87 @@ def _player_id(value):
         return None
 
 
-def goalie_league_ranks(rows, advanced):
-    """Rank every goalie with a game played. The pool is the season, not the two starters."""
-    by_id = {}
+def goalie_windows(rows, advanced, cutoff, season=None):
+    """Pregame appearances, with NHL minutes aligned to each usable MoneyPuck game."""
+    season = season or season_for_date(cutoff)
+    grouped = {}
     for row in rows or []:
-        pid = _player_id(row.get('playerId'))
-        if pid is not None:
-            by_id[pid] = row
-    samples = {}
+        gid = str(row.get('gameId'))
+        if (not in_season(gid, season) or gid[4:6] != '02' or not row.get('gameDate')
+                or row['gameDate'] >= cutoff or (number(row.get('timeOnIce')) or 0) <= 0):
+            continue
+        if grouped.setdefault(gid, row) != row:
+            grouped[gid] = None
+    games = recent([r for r in grouped.values() if r], 'season')
+    mp = defaultdict(list)
     for row in advanced or []:
-        pid = _player_id(row.get('playerId'))
-        if pid is not None:
-            samples.setdefault(pid, []).append(row)
+        if row.get('situation', 'all') == 'all':
+            mp[str(row.get('gameId'))].append(row)
+    windows = {}
+    for window, sample in [('last5', games[:5]), ('last10', games[:10]), ('season', games)]:
+        matched, seconds = [], 0
+        for game in sample:
+            options = mp[str(game['gameId'])]
+            if len(options) != 1 or any(number(options[0].get(k)) is None for k in ('xGoals', 'goals')):
+                continue
+            matched.append(options[0])
+            seconds += number(game['timeOnIce'])
+        summary = goalie_summary(sample, matched)
+        if advanced is None:
+            summary['advanced_games'] = None
+        windows[window] = {
+            **summary,
+            'advanced_minutes': seconds / 60 if seconds else None,
+            'gsax60': ratio(summary['gsax'], seconds, 3600),
+            # Ten neutral 60-minute games, matching the prop model's shrinkage.
+            'adjusted_gsax60': ratio(summary['gsax'], seconds + 36000, 3600),
+            'starts': total(sample, 'gamesStarted'),
+            'wins': total(sample, 'wins'),
+            'losses': total(sample, 'losses'),
+            'ot_losses': total(sample, 'otLosses'),
+            'shutouts': total(sample, 'shutouts'),
+            'saves': total(sample, 'saves'),
+            'shots_against': total(sample, 'shotsAgainst'),
+            'goals_against': total(sample, 'goalsAgainst'),
+        }
+    base, last = windows['season'], windows['last5']
+    day = date.fromisoformat(cutoff)
+    since = (day - timedelta(days=7)).isoformat()
+    week = [r for r in games if r['gameDate'] >= since]
+    base.update(
+        rest_days=(day - date.fromisoformat(games[0]['gameDate'])).days - 1 if games else None,
+        starts_7d=total(week, 'gamesStarted') if week else (0 if games else None),
+        shots_7d=total(week, 'shotsAgainst') if week else (0 if games else None),
+        trend_5=last['gsax60'] - base['gsax60']
+        if last['advanced_games'] == 5 and base['advanced_games'] > 5 else None,
+    )
+    return windows
+
+
+def goalie_profiles(rows, advanced, cutoff, season):
+    def group(records):
+        result = defaultdict(list)
+        for row in records or []:
+            pid = _player_id(row.get('playerId'))
+            if pid is not None:
+                result[pid].append(row)
+        return result
+
+    mp = group(advanced)
+    return {pid: goalie_windows(games, mp[pid] if advanced is not None else None, cutoff, season)
+            for pid, games in group(rows).items()}
+
+
+def goalie_league_ranks(profiles):
+    """Use all NHL goalies, including those off the slate or no longer on a roster."""
     stats = {}
-    for pid, row in by_id.items():
-        played = samples.get(pid, [])
-        xg, goals = total(played, 'xGoals'), total(played, 'goals')
-        stats[pid] = {'games': number(row.get('gamesPlayed')), 'sv': number(row.get('savePct')),
-                      'gaa': number(row.get('goalsAgainstAverage')),
-                      'gsax': xg - goals if xg is not None and goals is not None else None}
-    return league_ranks(stats, ['sv', 'gaa', 'gsax'], lower={'gaa'})
+    for pid, windows in profiles.items():
+        base = windows['season']
+        qualified = base['games'] >= 5
+        covered = (base['advanced_games'] or 0) >= 5
+        stats[pid] = {'games': base['games'] if qualified else 0, 'sv': base['sv'], 'gaa': base['gaa'],
+                      **{k: base[k] if covered else None for k in ('gsax', 'gsax60', 'adjusted_gsax60')}}
+    return league_ranks(stats, ['sv', 'gaa', 'gsax', 'gsax60', 'adjusted_gsax60'], lower={'gaa'})
 
 
 def last_five(games, team_id):
@@ -142,27 +204,25 @@ def last_five(games, team_id):
     return list(reversed(form))
 
 
-def card_goalie(starter, roster, rows, advanced, ranks=None):
+def card_goalie(starter, roster, profiles, ranks):
     players = [{'id': p['id'], 'name': f"{p.get('firstName', {}).get('default', '')} {p.get('lastName', {}).get('default', '')}"}
                for p in roster]
     matched = match_player(starter.get('name'), players) if starter.get('name') else None
-    by_id = {_player_id(r.get('playerId')): r for r in rows}
-    by_id.pop(None, None)
-    candidates = [p for p in players if p['id'] in by_id and (number(by_id[p['id']].get('gamesPlayed')) or 0) > 0]
+    def appearances(player):
+        return profiles.get(player['id'], {}).get('season', {}).get('games', 0)
+
+    candidates = [p for p in players if appearances(p)]
     chosen = next((p for p in players if p['id'] == matched), None)
     if starter.get('name') and chosen is None:
         return {'name': starter['name'], 'basis': starter['status'], 'stats': {}, 'advanced_games': 0, 'ranks': {}}
     if chosen is None:
-        chosen = max(candidates, key=lambda p: number(by_id[p['id']].get('gamesPlayed')) or 0, default=None)
+        chosen = max(candidates, key=appearances, default=None)
     if chosen is None:
         return {'name': None, 'basis': 'Not announced', 'stats': {}, 'advanced_games': 0, 'ranks': {}}
-    row = by_id.get(chosen['id'], {})
-    samples = [r for r in advanced if _player_id(r.get('playerId')) == chosen['id']]
-    xg, goals = total(samples, 'xGoals'), total(samples, 'goals')
+    stats = profiles.get(chosen['id'], {}).get('season', {})
     return {'name': chosen['name'], 'basis': starter['status'] if matched else 'Roster leader',
-            'stats': {'games': number(row.get('gamesPlayed')), 'sv': number(row.get('savePct')),
-                      'gaa': number(row.get('goalsAgainstAverage')), 'gsax': xg - goals if xg is not None and goals is not None else None},
-            'advanced_games': len(samples), 'ranks': (ranks or {}).get(chosen['id'], {})}
+            'stats': stats, 'advanced_games': stats.get('advanced_games'),
+            'ranks': ranks.get(chosen['id'], {})}
 
 
 def season_for_date(value):

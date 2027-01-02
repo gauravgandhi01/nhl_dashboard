@@ -3,7 +3,7 @@ import { countWindow, type AppearanceLog, statLine } from "./lineCounts";
 import model from "../config/prop_model.json" with { type: "json" };
 import { eligibleSize } from "./propLiquidity";
 
-export const minimumOdds = -1500;
+export const { minimumOdds, maxPairMarginPct, highConfidenceMarginPct } = model;
 export const markets = { shots: "Shots on goal", points: "Points", scorer: "Goals", assists: "Assists" };
 export type Market = keyof typeof markets;
 export type Side = "over" | "under";
@@ -114,32 +114,45 @@ export function comparison(line: PropLine, side: Side) {
       // A pair must come from one source market, even when equivalent lines merge.
       const pairs = [...new Set(one.quotes.map((q) => q.market))]
         .map((market) => {
-          const source = { ...one, quotes: one.quotes.filter((q) => q.market === market && eligibleSize(q)) };
+          const source = { ...one, quotes: one.quotes.filter((q) => q.market === market) };
           const over = quoteFor(source, "over"),
             under = quoteFor(source, "under");
           if (!over || !under) return null;
           const a = implied(over.price),
             b = implied(under.price);
+          const margin = a + b - 100;
+          const excluded = !eligibleSize(over) || !eligibleSize(under) ? "Size"
+            : margin > maxPairMarginPct + 1e-9 ? "Wide"
+            : over.stale_at_capture || under.stale_at_capture ? "Older" : null;
           return {
-            value: (100 * (side === "over" ? a : b)) / (a + b),
-            stale: over.stale_at_capture || under.stale_at_capture,
+            margin, excluded, over, under,
+            value: excluded ? null : (100 * (side === "over" ? a : b)) / (a + b),
             alternate: market?.endsWith("_alternate"),
           };
         })
         .filter((p) => p != null)
-        .sort((a, b) => Number(a.stale) - Number(b.stale) || Number(a.alternate) - Number(b.alternate));
+        .sort((a, b) => Number(!!a.excluded) - Number(!!b.excluded) || Number(a.alternate) - Number(b.alternate));
       return { book, over: quoteFor(one, "over"), under: quoteFor(one, "under"), pair: pairs[0] };
     })
     .sort((a, b) => (b[side]?.effective_price ?? -Infinity) - (a[side]?.effective_price ?? -Infinity));
 }
 
-function consensus(offers: ReturnType<typeof comparison>) {
-  const pairs = offers.map((o) => o.pair).filter(Boolean);
-  const fresh = pairs.filter((p) => !p.stale);
-  const values = (fresh.length ? fresh : pairs).map((p) => p.value).sort((a, b) => a - b);
+function median(values: number[]) {
   const n = values.length;
-  return { value: n ? (values[Math.floor(n / 2)] + values[Math.floor((n - 1) / 2)]) / 2 : null, n,
-    stale: n > 0 && !fresh.length };
+  if (!n) return null;
+  values.sort((a, b) => a - b);
+  return (values[Math.floor(n / 2)] + values[Math.floor((n - 1) / 2)]) / 2;
+}
+
+function consensus(offers: ReturnType<typeof comparison>, game: BoardGame) {
+  const pairs = offers.flatMap(({ pair }) => pair?.value == null ? [] : [{ value: pair.value, margin: pair.margin }]);
+  const n = pairs.length;
+  const margin = median(pairs.map(p => p.margin));
+  // Locked games describe the saved market at capture, not its age today.
+  const stale = game.eligible && game.status === "stale";
+  const confidence = stale || n < 2 ? "Low"
+    : n >= 3 && margin != null && margin <= highConfidenceMarginPct + 1e-9 ? "High" : "Medium";
+  return { value: median(pairs.map(p => p.value)), n, margin, stale, confidence };
 }
 
 function hitRate(values: (number | null)[] | undefined, point: number, side: Side, limit: number | null) {
@@ -185,7 +198,7 @@ function scoreLine(
   if (matchup == null) limit("Rank unavailable", 0.8);
   if (usage == null) limit("Ice time unavailable", 0.8);
   if (game.eligible && player.needs_log) limit("Check log", 0.6);
-  if (quote.stale_at_capture || fair.stale || (game.eligible && game.status === "stale"))
+  if (quote.stale_at_capture || fair.stale)
     limit("Older odds", 0.5);
   if (quote.bet_limit === 0) limit("No liquidity", 0.4);
   if (price > 7) limit("Outlying price", 0.5);
@@ -255,7 +268,7 @@ export function buildRows(data: BoardData, market: Market, side: Side, book: str
             allLines.find((l) => threshold(l) === point)!,
             side,
           );
-          const fair = consensus(offers);
+          const fair = consensus(offers, game);
           const last10 = hitRate(values, point, side, 10);
           const season = hitRate(values, point, side, null);
           return {

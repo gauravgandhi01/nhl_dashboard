@@ -7,5 +7,8 @@
   "usageCap": 0.15,
   "teamSlope": 3.111053,
   "meanGoals": 3.046303,
-  "novigMinimumWin": 150
+  "novigMinimumWin": 150,
+  "minimumOdds": -1500,
+  "maxPairMarginPct": 20,
+  "highConfidenceMarginPct": 10
 }

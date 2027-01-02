@@ -9,6 +9,7 @@ from statistics import mean, median
 from .odds_fees import american_to_decimal, effective_american
 from .player_props import timestamp
 from .prop_context import MODEL
+from .prop_history import meets_minimum
 from .service import clock_seconds, today_et
 from .stats import number
 
@@ -36,7 +37,10 @@ def payout(quote):
 def prices(player, now):
     """Group equivalent half lines. Only pair sides from the same book and source."""
     groups = defaultdict(lambda: {'pairs': {}, 'over': [], 'under': []})
-    for family, lines in player['markets'].items():
+    # Standard pairs replace alternates. Process anytime last so it wins a
+    # tie with goals 0.5, matching the Board regardless of provider order.
+    for family in sorted(player['markets'], key=lambda key: key == 'anytime'):
+        lines = player['markets'][family]
         stat = 'goals' if family == 'anytime' else family
         if stat not in FIELDS:
             continue
@@ -49,6 +53,8 @@ def prices(player, now):
             for q in line['quotes']:
                 if not fresh(q.get('updated_at'), now) or q.get('bet_limit') == 0:
                     continue
+                if not meets_minimum(q['price'], q.get('effective_price'), MODEL['minimumOdds']):
+                    continue
                 if q['bookmaker'] == 'novig' and (
                     (number(q.get('bet_limit')) or 0) * (payout(q) - 1) + 1e-9 < MODEL['novigMinimumWin']
                 ):
@@ -59,8 +65,13 @@ def prices(player, now):
                 by_book[q['bookmaker']][side] = 1 / american_to_decimal(q['price'])
                 group[side].append(q)
             for book, pair in by_book.items():
-                if len(pair) == 2 and (book not in group['pairs'] or not line.get('alternate')):
-                    group['pairs'][book] = pair['over'] / sum(pair.values())
+                # Screen the same-source pair, independently of shopping either side.
+                # A rejected standard line must not displace a usable alternate.
+                total = sum(pair.values())
+                if len(pair) != 2 or (total - 1) * 100 > MODEL['maxPairMarginPct'] + 1e-9:
+                    continue
+                if book not in group['pairs'] or not line.get('alternate'):
+                    group['pairs'][book] = pair['over'] / total
     return groups
 
 
@@ -114,7 +125,8 @@ def evaluate(rows, stat, point, side, group, defense, context=None):
     return dict(market=stat, point=point, side=side, quote=q, fair=fair, books=len(group['pairs']),
                 threshold=threshold, estimate=estimate, edge=edge, rank=rank, teams=size,
                 hits=season, games=len(rows), last10=last10, toi=round(recent), prior=round(baseline),
-                recent=[int(v) for v in values[:10]], version=3, context=factors)
+                recent=[int(v) for v in values[:10]], version=4, context=factors,
+                max_pair_margin_pct=MODEL['maxPairMarginPct'])
 
 
 def screen(data, rosters, players, appearances, ranks, summary_at, now):
